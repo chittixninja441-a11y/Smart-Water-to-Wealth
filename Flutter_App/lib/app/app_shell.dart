@@ -1,0 +1,488 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/config/app_config.dart';
+import '../core/theme/app_theme.dart';
+import '../domain/models/device_snapshot.dart';
+import '../features/about/about_screen.dart';
+import '../features/alerts/alerts_screen.dart';
+import '../features/controls/controls_screen.dart';
+import '../features/dashboard/dashboard_screen.dart';
+import '../features/emergency/emergency_screen.dart';
+import '../features/login/login_screen.dart';
+import '../features/monitoring/live_monitoring_screen.dart';
+import '../features/oled/oled_screen.dart';
+import '../features/settings/settings_screen.dart';
+import '../shared/widgets/command_helper.dart';
+import '../shared/widgets/connectivity_banner.dart';
+import '../shared/widgets/update_banner.dart';
+import 'providers.dart';
+
+class _NavDestination {
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+
+  const _NavDestination({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+  });
+}
+
+const List<_NavDestination> _destinations = [
+  _NavDestination(
+    label: 'Dashboard',
+    icon: Icons.dashboard_outlined,
+    selectedIcon: Icons.dashboard_rounded,
+  ),
+  _NavDestination(
+    label: 'Controls',
+    icon: Icons.tune_outlined,
+    selectedIcon: Icons.tune_rounded,
+  ),
+  _NavDestination(
+    label: 'Monitor',
+    icon: Icons.show_chart_outlined,
+    selectedIcon: Icons.show_chart_rounded,
+  ),
+  _NavDestination(
+    label: 'Alerts',
+    icon: Icons.notifications_outlined,
+    selectedIcon: Icons.notifications_rounded,
+  ),
+  _NavDestination(
+    label: 'Emergency',
+    icon: Icons.emergency_outlined,
+    selectedIcon: Icons.emergency_rounded,
+  ),
+  _NavDestination(
+    label: 'OLED',
+    icon: Icons.monitor_outlined,
+    selectedIcon: Icons.monitor_rounded,
+  ),
+  _NavDestination(
+    label: 'Settings',
+    icon: Icons.settings_outlined,
+    selectedIcon: Icons.settings_rounded,
+  ),
+  _NavDestination(
+    label: 'About',
+    icon: Icons.info_outline_rounded,
+    selectedIcon: Icons.info_rounded,
+  ),
+];
+
+class AppRoot extends ConsumerWidget {
+  const AppRoot({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authControllerProvider);
+    if (!auth.isInitialized) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!auth.canEnterApp) {
+      return const LoginScreen();
+    }
+    return const AppShell();
+  }
+}
+
+class AppShell extends ConsumerWidget {
+  const AppShell({super.key});
+
+  void _openMoreSheet(BuildContext context, WidgetRef ref) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final idx in [4, 5, 6, 7])
+                ListTile(
+                  leading: Icon(_destinations[idx].selectedIcon),
+                  title: Text(_destinations[idx].label),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    ref.read(navigationIndexProvider.notifier).setIndex(idx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final index = ref
+        .watch(navigationIndexProvider)
+        .clamp(0, _destinations.length - 1);
+    final snap =
+        ref.watch(deviceSnapshotProvider).value ?? const DeviceSnapshot();
+    final updateState = ref.watch(updateCheckProvider);
+    final appVersion =
+        ref.watch(appVersionProvider).value ?? AppConfig.appVersionFallback;
+    final alertCount = snap.unacknowledgedActiveAlerts.length;
+
+    void goTo(int idx) =>
+        ref.read(navigationIndexProvider.notifier).setIndex(idx);
+
+    final body = switch (index) {
+      0 => DashboardScreen(
+        onNavigateControls: () => goTo(1),
+        onNavigateMonitor: () => goTo(2),
+        onNavigateAlerts: () => goTo(3),
+        onNavigateEmergency: () => goTo(4),
+        onNavigateOled: () => goTo(5),
+        onNavigateSettings: () => goTo(6),
+      ),
+      1 => const ControlsScreen(),
+      2 => const LiveMonitoringScreen(),
+      3 => const AlertsScreen(),
+      4 => const EmergencyScreen(),
+      5 => const OledScreen(),
+      6 => const SettingsScreen(),
+      7 => const AboutScreen(),
+      _ => const DashboardScreen(),
+    };
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useRail =
+            constraints.maxWidth >= 720 && constraints.maxHeight >= 520;
+        final extendRail = constraints.maxWidth >= 1060;
+        final isShort = constraints.maxHeight < 430;
+        final compactBar = constraints.maxWidth < 420;
+
+        final topBar = AppBar(
+          toolbarHeight: isShort ? 44 : 56,
+          title: Row(
+            children: [
+              if (!useRail) ...[
+                Container(
+                  width: isShort ? 26 : 30,
+                  height: isShort ? 26 : 30,
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Image.asset(
+                    AppConfig.logoAssetPath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.eco_rounded,
+                      size: 16,
+                      color: AppColors.tealDark,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Text(
+                  _destinations[index].label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: isShort ? 15 : 18,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: ConnectivityChip(
+                status: snap.connectionStatus,
+                compact: compactBar || isShort,
+                onTap: () => showConnectivityModeSheet(
+                  context,
+                  ref,
+                  onOpenSettings: () => goTo(6),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8, left: 4),
+              child: FilledButton.icon(
+                key: const Key('shell_emergency_button'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.emergency,
+                  foregroundColor: Colors.white,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compactBar ? 8 : 12,
+                    vertical: isShort ? 4 : 8,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => triggerEmergencyStopFlow(context, ref),
+                icon: const Icon(Icons.emergency_rounded, size: 16),
+                label: Text(
+                  compactBar ? 'STOP' : 'E-STOP',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+
+        final content = Column(
+          children: [
+            if (updateState.showBanner)
+              UpdateBanner(
+                release: updateState.result!.latestRelease!,
+                onView: () => showUpdateDialog(
+                  context,
+                  currentVersion: appVersion,
+                  release: updateState.result!.latestRelease!,
+                ),
+                onDismiss: () =>
+                    ref.read(updateCheckProvider.notifier).dismissBanner(),
+              ),
+            Expanded(child: body),
+          ],
+        );
+
+        if (useRail) {
+          return Scaffold(
+            body: SafeArea(
+              child: Row(
+                children: [
+                  Container(
+                    width: extendRail ? 228 : 80,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      border: Border(
+                        right: BorderSide(
+                          color: Theme.of(context).dividerColor,
+                        ),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        // Brand header
+                        Padding(
+                          padding: EdgeInsets.all(extendRail ? 16 : 12),
+                          child: Row(
+                            mainAxisAlignment: extendRail
+                                ? MainAxisAlignment.start
+                                : MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Image.asset(
+                                  AppConfig.logoAssetPath,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, _, _) => const Icon(
+                                    Icons.eco_rounded,
+                                    color: AppColors.tealDark,
+                                  ),
+                                ),
+                              ),
+                              if (extendRail) ...[
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Waste-to-Wealth',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      Text(
+                                        AppConfig.developerName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.cyan,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Column(
+                                children: List.generate(_destinations.length, (
+                                  i,
+                                ) {
+                                  final d = _destinations[i];
+                                  final selected = i == index;
+                                  final color =
+                                      i == 4 && snap.isEmergencyLatched
+                                      ? AppColors.emergency
+                                      : (selected
+                                            ? AppColors.cyan
+                                            : Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface
+                                                  .withValues(alpha: 0.72));
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(12),
+                                      onTap: () => goTo(i),
+                                      child: Container(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: extendRail ? 12 : 0,
+                                          vertical: 10,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? AppColors.teal.withValues(
+                                                  alpha: 0.2,
+                                                )
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment: extendRail
+                                              ? MainAxisAlignment.start
+                                              : MainAxisAlignment.center,
+                                          children: [
+                                            Badge(
+                                              isLabelVisible:
+                                                  i == 3 && alertCount > 0,
+                                              label: Text('$alertCount'),
+                                              child: Icon(
+                                                selected
+                                                    ? d.selectedIcon
+                                                    : d.icon,
+                                                color: color,
+                                                size: 21,
+                                              ),
+                                            ),
+                                            if (extendRail) ...[
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Text(
+                                                  d.label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: color,
+                                                    fontWeight: selected
+                                                        ? FontWeight.w800
+                                                        : FontWeight.w500,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Scaffold(appBar: topBar, body: content),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        // Phone & short-landscape NavigationBar (5 destinations, More -> sheet)
+        final navIdx = index < 4 ? index : 4;
+        return Scaffold(
+          appBar: topBar,
+          body: SafeArea(child: content),
+          bottomNavigationBar: NavigationBar(
+            height: isShort ? 56 : 68,
+            selectedIndex: navIdx,
+            onDestinationSelected: (idx) {
+              if (idx == 4) {
+                _openMoreSheet(context, ref);
+              } else {
+                goTo(idx);
+              }
+            },
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.dashboard_outlined),
+                selectedIcon: Icon(Icons.dashboard_rounded),
+                label: 'Home',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.tune_outlined),
+                selectedIcon: Icon(Icons.tune_rounded),
+                label: 'Controls',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.show_chart_outlined),
+                selectedIcon: Icon(Icons.show_chart_rounded),
+                label: 'Monitor',
+              ),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: alertCount > 0,
+                  label: Text('$alertCount'),
+                  child: const Icon(Icons.notifications_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: alertCount > 0,
+                  label: Text('$alertCount'),
+                  child: const Icon(Icons.notifications_rounded),
+                ),
+                label: 'Alerts',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.more_horiz_rounded),
+                selectedIcon: Icon(Icons.more_horiz_rounded),
+                label: 'More',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

@@ -1,0 +1,358 @@
+#include "oled_manager.h"
+
+#include <Arduino.h>
+#include <U8g2lib.h>
+#include <Wire.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "config.h"
+#include "oled_logo_xbm.h"
+#include "pins.h"
+#include "version.h"
+
+namespace w2w {
+
+OledManager::OledManager() = default;
+
+OledManager::~OledManager() {
+  delete u8_;
+  u8_ = nullptr;
+}
+
+void OledManager::recoverBus() {
+  pinMode(Pins::OLED_SDA, INPUT_PULLUP);
+  pinMode(Pins::OLED_SCL, OUTPUT);
+  digitalWrite(Pins::OLED_SCL, HIGH);
+  delayMicroseconds(5);
+  for (int i = 0; i < 9 && digitalRead(Pins::OLED_SDA) == LOW; ++i) {
+    digitalWrite(Pins::OLED_SCL, LOW);
+    delayMicroseconds(5);
+    digitalWrite(Pins::OLED_SCL, HIGH);
+    delayMicroseconds(5);
+  }
+  pinMode(Pins::OLED_SDA, OUTPUT);
+  digitalWrite(Pins::OLED_SDA, LOW);
+  delayMicroseconds(5);
+  digitalWrite(Pins::OLED_SCL, HIGH);
+  delayMicroseconds(5);
+  pinMode(Pins::OLED_SDA, INPUT_PULLUP);
+  pinMode(Pins::OLED_SCL, INPUT_PULLUP);
+}
+
+bool OledManager::probeAddress(uint8_t addr7, uint32_t clockHz) {
+  Wire.setClock(clockHz);
+  Wire.beginTransmission(addr7);
+  return Wire.endTransmission(true) == 0;
+}
+
+bool OledManager::initController(OledDriver driver) {
+  delete u8_;
+  u8_ = nullptr;
+  driver_ = driver;
+  if (driver == OledDriver::SSD1306) {
+    u8_ = new U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, U8X8_PIN_NONE);
+  } else {
+    u8_ = new U8G2_SH1106_128X64_NONAME_F_HW_I2C(U8G2_R0, U8X8_PIN_NONE);
+  }
+  if (!u8_) return false;
+  u8_->setI2CAddress(static_cast<uint8_t>(address_ << 1));
+  u8_->setBusClock(clockHz_);
+  u8_->begin();
+  u8_->setBusClock(clockHz_);
+  u8_->setFontMode(1);
+  u8_->setDrawColor(1);
+  return true;
+}
+
+bool OledManager::begin(OledDriver initialDriver) {
+  driver_ = initialDriver;
+  detected_ = false;
+  address_ = 0;
+
+  pinMode(Pins::OLED_SDA, INPUT_PULLUP);
+  pinMode(Pins::OLED_SCL, INPUT_PULLUP);
+  delayMicroseconds(20);
+  if (digitalRead(Pins::OLED_SDA) == LOW) {
+    recoverBus();
+  }
+  if (!Wire.begin(Pins::OLED_SDA, Pins::OLED_SCL)) {
+    Serial.println("[OLED] Wire.begin failed; continuing without OLED");
+    return false;
+  }
+  Wire.setTimeOut(30);
+
+  constexpr uint8_t kAddrs[] = {0x3C, 0x3D};
+  constexpr uint32_t kClocks[] = {400000u, 100000u};
+  for (uint8_t a : kAddrs) {
+    for (uint32_t clk : kClocks) {
+      if (probeAddress(a, clk)) {
+        address_ = a;
+        clockHz_ = clk;
+        detected_ = true;
+        break;
+      }
+    }
+    if (detected_) break;
+  }
+
+  if (!detected_) {
+    Serial.println("[OLED] No display found at 0x3C/0x3D; running headless");
+    return false;
+  }
+
+  if (!initController(initialDriver)) {
+    detected_ = false;
+    return false;
+  }
+  Serial.printf("[OLED] Ready %s at 0x%02X (%lu Hz)\n", toString(driver_),
+                address_, static_cast<unsigned long>(clockHz_));
+  return true;
+}
+
+bool OledManager::applyDriver(OledDriver driver) {
+  if (!detected_) {
+    driver_ = driver;
+    return false;
+  }
+  if (driver == driver_ && u8_ != nullptr) return true;
+  return initController(driver);
+}
+
+bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
+                         DisplayState& displayState) {
+  bool expired = false;
+  if (displayState.mode != DisplayMode::AUTO && displayState.durationS > 0) {
+    if (static_cast<uint32_t>(nowMonoMs - displayState.appliedMonoMs) >=
+        displayState.durationS * 1000u) {
+      displayState.mode = DisplayMode::AUTO;
+      displayState.durationS = 0;
+      displayState.revision++;
+      expired = true;
+    }
+  }
+
+  if (!detected_ || !u8_) return expired;
+
+  if (displayState.driver != driver_) {
+    initController(displayState.driver);
+  }
+
+  if (static_cast<uint32_t>(nowMonoMs - lastPageSwitchMs_) >=
+      OLED_PAGE_ROTATE_MS) {
+    lastPageSwitchMs_ = nowMonoMs;
+    autoPage_ = static_cast<uint8_t>((autoPage_ + 1) % 4);
+  }
+
+  if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < OLED_REFRESH_MS) {
+    return expired;
+  }
+  lastDrawMs_ = nowMonoMs;
+
+  drawFrame(snap, displayState, autoPage_);
+  return expired;
+}
+
+void OledManager::drawHeader(const char* title, const TelemetrySnapshot& snap) {
+  u8_->setFont(u8g2_font_5x8_tf);
+  u8_->drawStr(0, 8, title);
+  const char* netBadge = snap.net.cloud ? "CLD" : (snap.net.wifi ? "LAN" : "AP");
+  u8_->drawStr(108, 8, netBadge);
+  u8_->drawHLine(0, 10, 128);
+}
+
+void OledManager::drawStagesPage(const TelemetrySnapshot& snap) {
+  drawHeader("STAGES (OUTPUTS)", snap);
+  u8_->setFont(u8g2_font_6x10_tf);
+  char buf[32];
+  snprintf(buf, sizeof(buf), "S1 MotA: %s %u%%",
+           snap.reported.stage1On ? "ON " : "OFF",
+           snap.reported.stage1On ? snap.reported.stage1RampPct : 0);
+  u8_->drawStr(0, 22, buf);
+  snprintf(buf, sizeof(buf), "S2 Gas : %s", toString(snap.gas.state));
+  u8_->drawStr(0, 33, buf);
+  snprintf(buf, sizeof(buf), "S3 Pump: %s",
+           snap.reported.stage3On ? "ON" : "OFF");
+  u8_->drawStr(0, 44, buf);
+  snprintf(buf, sizeof(buf), "S4 MotB: %s %u%%",
+           snap.reported.stage4On ? "ON " : "OFF",
+           snap.reported.stage4On ? snap.reported.stage4RampPct : 0);
+  u8_->drawStr(0, 55, buf);
+  u8_->setFont(u8g2_font_5x8_tf);
+  snprintf(buf, sizeof(buf), "S5 LED:%s  REV:%lu",
+           snap.reported.stage5On ? "ON" : "OFF",
+           static_cast<unsigned long>(snap.reported.revision));
+  u8_->drawStr(0, 64, buf);
+}
+
+void OledManager::drawSensorsPage(const TelemetrySnapshot& snap) {
+  drawHeader("SENSORS", snap);
+  u8_->setFont(u8g2_font_6x10_tf);
+  char buf[32];
+  snprintf(buf, sizeof(buf), "MQ2: %u (%.1f%%)", snap.gas.raw, snap.gas.pct);
+  u8_->drawStr(0, 23, buf);
+  snprintf(buf, sizeof(buf), "Gas: %s", toString(snap.gas.state));
+  u8_->drawStr(0, 34, buf);
+  if (snap.dht.ok) {
+    snprintf(buf, sizeof(buf), "T:%.1fC  H:%.0f%%", snap.dht.tempC,
+             snap.dht.humidity);
+  } else {
+    snprintf(buf, sizeof(buf), "DHT: %s", toString(snap.dht.state));
+  }
+  u8_->drawStr(0, 46, buf);
+  snprintf(buf, sizeof(buf), "NTU: %.1f [%s]", snap.turbidity.ntu,
+           snap.turbidity.simulated ? "SIM" : "SNS");
+  u8_->drawStr(0, 59, buf);
+}
+
+void OledManager::drawNetworkPage(const TelemetrySnapshot& snap) {
+  drawHeader("NETWORK / CLOUD", snap);
+  u8_->setFont(u8g2_font_5x8_tf);
+  char buf[36];
+  snprintf(buf, sizeof(buf), "Mode: %s", toString(snap.net.mode));
+  u8_->drawStr(0, 21, buf);
+  snprintf(buf, sizeof(buf), "IP: %s", snap.net.ip);
+  u8_->drawStr(0, 31, buf);
+  snprintf(buf, sizeof(buf), "WiFi: %s  RSSI:%ld",
+           snap.net.wifi ? "UP" : "DOWN", static_cast<long>(snap.net.rssi));
+  u8_->drawStr(0, 41, buf);
+  snprintf(buf, sizeof(buf), "Cloud: %s", toString(snap.net.cloudState));
+  u8_->drawStr(0, 51, buf);
+  snprintf(buf, sizeof(buf), "Heap:%luB  FW:%s",
+           static_cast<unsigned long>(snap.heap), FW_VERSION);
+  u8_->drawStr(0, 62, buf);
+}
+
+void OledManager::drawAlertsPage(const TelemetrySnapshot& snap) {
+  drawHeader("ALERTS", snap);
+  u8_->setFont(u8g2_font_5x8_tf);
+  int y = 21;
+  uint8_t shown = 0;
+  for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT) && shown < 5;
+       ++i) {
+    if (snap.alerts[i].active) {
+      char buf[32];
+      snprintf(buf, sizeof(buf), "! %s", toString(snap.alerts[i].type));
+      u8_->drawStr(0, y, buf);
+      y += 9;
+      ++shown;
+    }
+  }
+  if (shown == 0) {
+    u8_->setFont(u8g2_font_6x10_tf);
+    u8_->drawStr(14, 38, "No Active Alerts");
+  }
+}
+
+void OledManager::drawLogoPage() {
+  const int logoX = (128 - kLcitLogoWidth) / 2;
+  u8_->drawXBMP(logoX, 2, kLcitLogoWidth, kLcitLogoHeight, kLcitLogoXbm);
+  u8_->setFont(u8g2_font_6x10_tf);
+  const int tw = u8_->getStrWidth(FW_ORG_BRAND);
+  u8_->drawStr((128 - tw) / 2, 60, FW_ORG_BRAND);
+}
+
+void OledManager::drawDeveloperPage() {
+  u8_->drawFrame(0, 0, 128, 64);
+  u8_->setFont(u8g2_font_6x10_tf);
+  int w = u8_->getStrWidth(FW_DEVELOPER_NAME);
+  u8_->drawStr((128 - w) / 2, 22, FW_DEVELOPER_NAME);
+  u8_->setFont(u8g2_font_5x8_tf);
+  w = u8_->getStrWidth(FW_DEVELOPER_COURSE);
+  u8_->drawStr((128 - w) / 2, 38, FW_DEVELOPER_COURSE);
+  w = u8_->getStrWidth(FW_DEVELOPER_DEPT);
+  u8_->drawStr((128 - w) / 2, 51, FW_DEVELOPER_DEPT);
+}
+
+void OledManager::drawCustomPage(const DisplayState& d) {
+  u8_->setFont(u8g2_font_6x10_tf);
+  u8_->drawStr(0, 10, "MESSAGE");
+  u8_->drawHLine(0, 12, 128);
+
+  const char* text = d.text;
+  const int maxChars = 20;
+  int y = 26;
+  char line[24];
+  size_t pos = 0;
+  const size_t total = strlen(text);
+  for (int row = 0; row < 4 && pos < total; ++row) {
+    size_t take = total - pos;
+    if (take > static_cast<size_t>(maxChars)) {
+      take = static_cast<size_t>(maxChars);
+      size_t lastSpace = take;
+      while (lastSpace > 0 && text[pos + lastSpace] != ' ') --lastSpace;
+      if (lastSpace > 0) take = lastSpace;
+    }
+    memcpy(line, text + pos, take);
+    line[take] = '\0';
+    u8_->drawStr(0, y, line);
+    y += 12;
+    pos += take;
+    while (pos < total && text[pos] == ' ') ++pos;
+  }
+}
+
+void OledManager::drawAlertOverride(const TelemetrySnapshot& snap) {
+  u8_->drawBox(0, 0, 128, 14);
+  u8_->setDrawColor(0);
+  u8_->setFont(u8g2_font_6x10_tf);
+  const char* hdr = snap.safeMode ? "!! SAFE MODE !!" : "!! ALERT ACTIVE !!";
+  const int w = u8_->getStrWidth(hdr);
+  u8_->drawStr((128 - w) / 2, 11, hdr);
+  u8_->setDrawColor(1);
+
+  u8_->setFont(u8g2_font_6x10_tf);
+  char buf[32];
+  if (snap.emergency.latched) {
+    snprintf(buf, sizeof(buf), "LOCK: %s", toString(snap.reported.safetyLock));
+    u8_->drawStr(0, 30, buf);
+    u8_->setFont(u8g2_font_5x8_tf);
+    snprintf(buf, sizeof(buf), "%.24s", snap.emergency.reason);
+    u8_->drawStr(0, 42, buf);
+  }
+  u8_->setFont(u8g2_font_5x8_tf);
+  snprintf(buf, sizeof(buf), "MQ2:%u(%s) T:%.1fC", snap.gas.raw,
+           toString(snap.gas.state), snap.dht.tempC);
+  u8_->drawStr(0, 56, buf);
+}
+
+void OledManager::drawFrame(const TelemetrySnapshot& snap,
+                            const DisplayState& d, uint8_t autoPage) {
+  u8_->clearBuffer();
+
+  const bool criticalOverride =
+      snap.safeMode || snap.emergency.latched ||
+      snap.alerts[static_cast<size_t>(AlertType::GAS_HIGH)].active ||
+      snap.alerts[static_cast<size_t>(AlertType::TEMP_HIGH)].active;
+
+  if (criticalOverride) {
+    drawAlertOverride(snap);
+  } else {
+    switch (d.mode) {
+      case DisplayMode::LOGO:
+        drawLogoPage();
+        break;
+      case DisplayMode::DEVELOPER:
+        drawDeveloperPage();
+        break;
+      case DisplayMode::TELEMETRY:
+        drawSensorsPage(snap);
+        break;
+      case DisplayMode::CUSTOM:
+        drawCustomPage(d);
+        break;
+      case DisplayMode::ALERTS:
+        drawAlertsPage(snap);
+        break;
+      case DisplayMode::AUTO:
+        if (autoPage == 0) drawStagesPage(snap);
+        else if (autoPage == 1) drawSensorsPage(snap);
+        else if (autoPage == 2) drawNetworkPage(snap);
+        else drawAlertsPage(snap);
+        break;
+    }
+  }
+  u8_->sendBuffer();
+}
+
+}  // namespace w2w

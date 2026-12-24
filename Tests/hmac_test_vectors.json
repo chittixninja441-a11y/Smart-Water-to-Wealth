@@ -1,0 +1,20 @@
+{
+  "description": "HMAC-SHA256 pairing and request-signing test vectors per Documentation/DATABASE_SCHEMA.md section 4",
+  "pairing": {
+    "pin": "246810",
+    "challenge": "00112233445566778899aabbccddeeff",
+    "clientNonce": "ffeeddccbbaa99887766554433221100",
+    "proofMessage": "00112233445566778899aabbccddeeff:ffeeddccbbaa99887766554433221100",
+    "proof": "d663edcaa9b3756f60e95a89c4ad34fe34e42e5efdece1bc211c3a35aee57d13",
+    "sessionKeyMessage": "00112233445566778899aabbccddeeff:ffeeddccbbaa99887766554433221100:session",
+    "sessionKey": "0d70f8777f222547228a86e19543ff1c965d3a325a3282d14d55165fdd40f2e0"
+  },
+  "requestSigning": {
+    "method": "POST",
+    "path": "/api/command",
+    "counter": 7,
+    "body": "{\"commandId\":\"c1766500000000-ab12cd34\",\"action\":\"PING\",\"params\":{},\"ttlMs\":15000}",
+    "signingString": "POST\n/api/command\n7\n{\"commandId\":\"c1766500000000-ab12cd34\",\"action\":\"PING\",\"params\":{},\"ttlMs\":15000}",
+    "signature": "46a232bad7464cc9aebf1bb63173cb9f3f79a159aecdb049a1188c581696c090"
+  }
+}

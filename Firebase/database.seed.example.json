@@ -1,0 +1,10 @@
+{
+  "roles": {
+    "REPLACE_WITH_ADMIN_UID": "admin",
+    "REPLACE_WITH_OPERATOR_UID": "operator",
+    "REPLACE_WITH_VIEWER_UID": "viewer"
+  },
+  "deviceAccounts": {
+    "w2w-esp32-01": "REPLACE_WITH_ESP32_DEVICE_UID"
+  }
+}

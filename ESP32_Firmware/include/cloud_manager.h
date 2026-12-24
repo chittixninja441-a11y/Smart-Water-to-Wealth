@@ -1,0 +1,89 @@
+#pragma once
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <stdint.h>
+
+#include "command_processor.h"
+#include "config_manager.h"
+#include "telemetry_snapshot.h"
+#include "wifi_manager.h"
+
+namespace w2w {
+
+class CloudManager {
+ public:
+  void begin(ConfigManager& cfg, SharedState& shared, CommandProcessor& cmdProc,
+             WifiManager& wifi, const char* resetReason, bool safeMode);
+
+  CloudState state() const { return state_; }
+
+ private:
+  static void taskTrampoline(void* arg);
+  void taskLoop();
+  void setState(CloudState st);
+
+  bool ensureHttpsHost(const char* url);
+  bool httpRequest(const char* method, const char* url, const char* contentType,
+                   const char* body, int& outCode, String& outResp);
+  bool signIn(const CloudCredentials& creds);
+  bool refreshIdToken(const CloudCredentials& creds);
+  bool bootstrapAfterAuth(const CloudCredentials& creds);
+  bool pollCommands(const CloudCredentials& creds);
+  bool processAcks(const CloudCredentials& creds);
+  bool pushDirtyNodes(const CloudCredentials& creds, const TelemetrySnapshot& snap);
+  bool publishTelemetry(const CloudCredentials& creds, const TelemetrySnapshot& snap);
+  bool publishHeartbeat(const CloudCredentials& creds, const TelemetrySnapshot& snap,
+                        bool calibrateBootTime);
+  void recordAckIdAndPrune(const CloudCredentials& creds, const char* cmdId);
+  bool isInFlight(const char* cmdId) const;
+  void addInFlight(const char* cmdId);
+  void removeInFlight(const char* cmdId);
+
+  ConfigManager* cfg_ = nullptr;
+  SharedState* shared_ = nullptr;
+  CommandProcessor* cmdProc_ = nullptr;
+  WifiManager* wifi_ = nullptr;
+  const char* resetReason_ = "UNKNOWN";
+  bool safeMode_ = false;
+  TaskHandle_t task_ = nullptr;
+
+  WiFiClientSecure tls_;
+  HTTPClient http_;
+  char currentHost_[96] = "";
+  bool tlsInitialized_ = false;
+
+  CloudState state_ = CloudState::DISCONNECTED;
+  String idToken_;
+  String refreshToken_;
+  uint32_t tokenObtainedMs_ = 0;
+  uint32_t tokenExpiresMs_ = 0;
+  bool bootstrapped_ = false;
+  bool metaBootAtSynced_ = false;
+  uint32_t backoffMs_ = 5000u;
+  uint32_t nextAuthAttemptMs_ = 0;
+  uint32_t lastPollMs_ = 0;
+  uint32_t lastTelemetryMs_ = 0;
+  uint32_t lastHeartbeatMs_ = 0;
+  uint32_t hbSeq_ = 0;
+
+  // In-flight cloud command IDs (avoid re-enqueueing before delete)
+  char inFlight_[24][32]{};
+  uint8_t inFlightCount_ = 0;
+
+  // Written ack IDs ring for pruning to ACK_KEEP_COUNT (20)
+  char ackRing_[32][32]{};
+  uint8_t ackRingHead_ = 0;
+  uint8_t ackRingCount_ = 0;
+
+  // Pending retry buffer for failed ACK uploads (prevents silent ack loss)
+  struct PendingAckRetry {
+    bool used = false;
+    uint8_t attempts = 0;
+    CommandAck ack;
+  };
+  PendingAckRetry retryAcks_[6]{};
+};
+
+}  // namespace w2w

@@ -1,0 +1,205 @@
+import '../../core/utils/command_utils.dart';
+
+class GasReading {
+  final int? raw;
+  final double? voltage;
+  final double? sensorVoltage;
+  final double? pct;
+  final String state; // WARMUP | NORMAL | ALARM | FAULT
+  final int threshold;
+  final int warmupLeftS;
+
+  const GasReading({
+    this.raw,
+    this.voltage,
+    this.sensorVoltage,
+    this.pct,
+    this.state = 'UNKNOWN',
+    this.threshold = 1800,
+    this.warmupLeftS = 0,
+  });
+
+  bool get isFault => state.toUpperCase() == 'FAULT' || raw == null;
+  bool get isWarmup => state.toUpperCase() == 'WARMUP' && warmupLeftS > 0;
+  bool get isAlarm => state.toUpperCase() == 'ALARM';
+
+  factory GasReading.fromJson(Map<String, dynamic> json) {
+    return GasReading(
+      raw: json['raw'] == null ? null : asInt(json['raw']),
+      voltage: asDouble(json['voltage']),
+      sensorVoltage: asDouble(json['sensorVoltage']),
+      pct: asDouble(json['pct']),
+      state: (json['state'] ?? 'UNKNOWN').toString().toUpperCase(),
+      threshold: asInt(json['threshold'], 1800),
+      warmupLeftS: asInt(json['warmupLeftS'], 0),
+    );
+  }
+}
+
+class DhtReading {
+  final double? tempC;
+  final double? humidity;
+  final bool ok;
+  final String state; // NORMAL | ALARM | FAULT
+  final double tempThresholdC;
+  final int ageMs;
+
+  const DhtReading({
+    this.tempC,
+    this.humidity,
+    this.ok = false,
+    this.state = 'UNKNOWN',
+    this.tempThresholdC = 45.0,
+    this.ageMs = 0,
+  });
+
+  bool get isFault => !ok || state.toUpperCase() == 'FAULT';
+  bool get isAlarm => state.toUpperCase() == 'ALARM';
+
+  factory DhtReading.fromJson(Map<String, dynamic> json) {
+    return DhtReading(
+      tempC: asDouble(json['tempC']),
+      humidity: asDouble(json['humidity']),
+      ok: asBool(json['ok'], false),
+      state: (json['state'] ?? 'UNKNOWN').toString().toUpperCase(),
+      tempThresholdC: asDouble(json['tempThresholdC']) ?? 45.0,
+      ageMs: asInt(json['ageMs'], 0),
+    );
+  }
+}
+
+class TurbidityReading {
+  final double? ntu;
+  final bool simulated;
+  final String source; // SIMULATION | SENSOR
+
+  const TurbidityReading({
+    this.ntu,
+    this.simulated = true,
+    this.source = 'SIMULATION',
+  });
+
+  bool get isSimulated => simulated || source.toUpperCase() != 'SENSOR';
+
+  factory TurbidityReading.fromJson(Map<String, dynamic> json) {
+    final source = (json['source'] ?? 'SIMULATION').toString().toUpperCase();
+    return TurbidityReading(
+      ntu: asDouble(json['ntu']),
+      simulated: asBool(json['simulated'], source != 'SENSOR'),
+      source: source,
+    );
+  }
+}
+
+class NetReading {
+  final int rssi;
+  final String mode;
+  final String ip;
+  final bool cloud;
+  final bool wifi;
+
+  const NetReading({
+    this.rssi = 0,
+    this.mode = 'HYBRID',
+    this.ip = '',
+    this.cloud = false,
+    this.wifi = false,
+  });
+
+  factory NetReading.fromJson(Map<String, dynamic> json) {
+    return NetReading(
+      rssi: asInt(json['rssi'], 0),
+      mode: (json['mode'] ?? 'HYBRID').toString().toUpperCase(),
+      ip: (json['ip'] ?? '').toString(),
+      cloud: asBool(json['cloud'], false),
+      wifi: asBool(json['wifi'], false),
+    );
+  }
+}
+
+class Telemetry {
+  final int seq;
+  final int ts;
+  final int uptimeMs;
+  final GasReading gas;
+  final DhtReading dht;
+  final TurbidityReading turbidity;
+  final NetReading net;
+  final int heap;
+  final DateTime receivedAt;
+
+  const Telemetry({
+    this.seq = 0,
+    this.ts = 0,
+    this.uptimeMs = 0,
+    this.gas = const GasReading(),
+    this.dht = const DhtReading(),
+    this.turbidity = const TurbidityReading(),
+    this.net = const NetReading(),
+    this.heap = 0,
+    required this.receivedAt,
+  });
+
+  /// Effective timestamp for charts: device NTP if valid, else local receive time.
+  DateTime get chartTime =>
+      ts >
+          1577836800000 // 2020-01-01
+      ? DateTime.fromMillisecondsSinceEpoch(ts).toLocal()
+      : receivedAt;
+
+  factory Telemetry.fromJson(
+    Map<String, dynamic> json, {
+    DateTime? receivedAt,
+  }) {
+    return Telemetry(
+      seq: asInt(json['seq'], 0),
+      ts: asInt(json['ts'], 0),
+      uptimeMs: asInt(json['uptimeMs'], 0),
+      gas: GasReading.fromJson(asStringMap(json['gas'])),
+      dht: DhtReading.fromJson(asStringMap(json['dht'])),
+      turbidity: TurbidityReading.fromJson(asStringMap(json['turbidity'])),
+      net: NetReading.fromJson(asStringMap(json['net'])),
+      heap: asInt(json['heap'], 0),
+      receivedAt: receivedAt ?? DateTime.now(),
+    );
+  }
+}
+
+/// Compact sample stored in the rolling chart ring buffer (<= 300 points).
+class TelemetrySample {
+  final int seq;
+  final DateTime timestamp;
+  final double? gasRaw;
+  final double? tempC;
+  final double? humidity;
+  final double? turbidityNtu;
+  final bool gasFault;
+  final bool dhtFault;
+  final bool turbiditySimulated;
+
+  const TelemetrySample({
+    required this.seq,
+    required this.timestamp,
+    this.gasRaw,
+    this.tempC,
+    this.humidity,
+    this.turbidityNtu,
+    this.gasFault = false,
+    this.dhtFault = false,
+    this.turbiditySimulated = true,
+  });
+
+  factory TelemetrySample.fromTelemetry(Telemetry t) {
+    return TelemetrySample(
+      seq: t.seq,
+      timestamp: t.chartTime,
+      gasRaw: t.gas.isFault ? null : t.gas.raw?.toDouble(),
+      tempC: t.dht.isFault ? null : t.dht.tempC,
+      humidity: t.dht.isFault ? null : t.dht.humidity,
+      turbidityNtu: t.turbidity.ntu,
+      gasFault: t.gas.isFault,
+      dhtFault: t.dht.isFault,
+      turbiditySimulated: t.turbidity.isSimulated,
+    );
+  }
+}

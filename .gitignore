@@ -1,0 +1,38 @@
+# ---- Secrets: NEVER commit ----
+**/include/secrets.h
+**/key.properties
+*.jks
+*.keystore
+**/google-services.json
+**/GoogleService-Info.plist
+*service-account*.json
+*-firebase-adminsdk-*.json
+.env
+.env.*
+!.env.example
+**/dart_defines.json
+
+# ---- Build outputs ----
+**/.pio/
+**/build/
+**/.dart_tool/
+**/node_modules/
+**/.gradle/
+**/ephemeral/
+*.log
+firebase-debug*.log
+database-debug.log
+
+# ---- IDE / OS ----
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.iml
+Thumbs.db
+.DS_Store
+
+# ---- Large release binaries are published via GitHub Releases, not git ----
+Releases/**/*.apk
+Releases/**/*.zip
+Releases/**/*.bin
+Releases/Windows/*/

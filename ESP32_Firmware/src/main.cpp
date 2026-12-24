@@ -1,0 +1,467 @@
+// Smart Waste-to-Wealth v4.0 — ESP32 Main Firmware
+// Developer: Code with Akki | LCIT College of Commerce & Science, Dept. of Chemistry
+//
+// Core 1 (this file / loop): safe GPIO latch, sensors, safety interlocks,
+//   actuators, buzzer, OLED, Wi-Fi/NTP, LocalServer (HTTP :80 + UDP :4210),
+//   serialized CommandProcessor, and Serial provisioning console.
+// Core 0 (CloudManager task): Firebase Auth + RTDB REST over TLS with
+//   Google Trust Services root CAs (no setInsecure()).
+
+#include <Arduino.h>
+#include <esp_task_wdt.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "buzzer_manager.h"
+#include "cloud_manager.h"
+#include "command_processor.h"
+#include "config.h"
+#include "config_manager.h"
+#include "dht_manager.h"
+#include "local_server.h"
+#include "motor_manager.h"
+#include "mq2_manager.h"
+#include "oled_manager.h"
+#include "pins.h"
+#include "protocol_logic.h"
+#include "relay_manager.h"
+#include "safety_manager.h"
+#include "telemetry_snapshot.h"
+#include "turbidity_simulator.h"
+#include "version.h"
+#include "wifi_manager.h"
+
+using namespace w2w;
+
+namespace {
+
+// Latch every actuator/indicator output pin to its OFF level immediately.
+void forceAllOutputsOffEarly() {
+  digitalWrite(Pins::L298N_ENA, LOW);
+  digitalWrite(Pins::L298N_IN1, LOW);
+  digitalWrite(Pins::L298N_IN2, LOW);
+  digitalWrite(Pins::L298N_ENB, LOW);
+  digitalWrite(Pins::L298N_IN3, LOW);
+  digitalWrite(Pins::L298N_IN4, LOW);
+  digitalWrite(Pins::RELAY_IN1, kRelayOffLevel);
+  digitalWrite(Pins::RELAY_IN2, kRelayOffLevel);
+  digitalWrite(Pins::BUZZER, kBuzzerOffLevel);
+
+  pinMode(Pins::L298N_ENA, OUTPUT);
+  pinMode(Pins::L298N_IN1, OUTPUT);
+  pinMode(Pins::L298N_IN2, OUTPUT);
+  pinMode(Pins::L298N_ENB, OUTPUT);
+  pinMode(Pins::L298N_IN3, OUTPUT);
+  pinMode(Pins::L298N_IN4, OUTPUT);
+  pinMode(Pins::RELAY_IN1, OUTPUT);
+  pinMode(Pins::RELAY_IN2, OUTPUT);
+  pinMode(Pins::BUZZER, OUTPUT);
+}
+
+ConfigManager gConfig;
+SharedState gShared;
+MotorManager gMotors;
+RelayManager gRelays;
+Mq2Manager gMq2;
+DhtManager gDht;
+TurbiditySimulator gTurbidity;
+BuzzerManager gBuzzer;
+OledManager gOled;
+WifiManager gWifi;
+SafetyManager gSafety;
+CommandProcessor gCmdProc;
+CloudManager gCloud;
+LocalServer gLocal;
+
+SystemSettings gSettings;
+DisplayState gDisplay;
+ReportedState gReported;
+bool gGasAlarm = false;
+bool gTempAlarm = false;
+
+uint32_t gTelemetrySeq = 0;
+uint32_t gLastSnapshotMs = 0;
+uint32_t gLastHeartbeatMs = 0;
+uint32_t gHeartbeatSeq = 0;
+
+// Serial provisioning line buffer
+char gSerialBuf[256]{};
+size_t gSerialLen = 0;
+
+void publishSnapshotNow(uint32_t nowMs) {
+  TelemetrySnapshot snap;
+  snap.seq = ++gTelemetrySeq;
+  snap.ts = gWifi.nowEpochMs();
+  snap.uptimeMs = nowMs;
+  snap.gas = gMq2.reading();
+  snap.dht = gDht.reading();
+  snap.turbidity = gTurbidity.reading();
+
+  snap.net.rssi = gWifi.rssi();
+  snap.net.mode = gSettings.connectionMode;
+  gWifi.ipString(snap.net.ip, sizeof(snap.net.ip));
+  snap.net.wifi = gWifi.staConnected();
+  snap.net.apActive = gWifi.apActive();
+  snap.net.cloudState = gShared.cloudState();
+  snap.net.cloud = gShared.cloudOnline();
+
+  snap.heap = ESP.getFreeHeap();
+
+  // Sync dynamic motor ramp% & actual relay states into reportedState
+  gReported.stage1On = gMotors.stage1().isOn();
+  gReported.stage1RampPct = gMotors.stage1().rampPct();
+  gReported.stage3On = gRelays.pump().isOn();
+  gReported.stage4On = gMotors.stage4().isOn();
+  gReported.stage4RampPct = gMotors.stage4().rampPct();
+  gReported.stage5On = gRelays.heatLed().isOn();
+  gReported.emergency = gSafety.logic().isEmergencyLatched();
+  gReported.safetyLock = gSafety.logic().currentLock(gGasAlarm, gTempAlarm);
+  gReported.powerBudgetVerified =
+      (HW_POWER_BUDGET_VERIFIED != 0) && gSettings.allowSimultaneousMotors;
+  gReported.controlLease = gCmdProc.core().lease().state();
+
+  snap.reported = gReported;
+  snap.settings = gSettings;
+  snap.display = gDisplay;
+  snap.emergency = gSafety.logic().emergency();
+  gSafety.copyAlertsTo(snap.alerts);
+
+  if (static_cast<uint32_t>(nowMs - gLastHeartbeatMs) >=
+      static_cast<uint32_t>(gSettings.telemetryIntervalMs) * 2u) {
+    gLastHeartbeatMs = nowMs;
+    gHeartbeatSeq++;
+  }
+  snap.heartbeat.seq = gHeartbeatSeq;
+  snap.heartbeat.uptimeMs = nowMs;
+  snap.heartbeat.ts = snap.ts;
+  snap.heartbeat.online = true;
+  snap.heartbeat.mode = gSettings.connectionMode;
+  snap.heartbeat.rssi = snap.net.rssi;
+
+  snap.safeMode = gSafety.logic().isSafeMode();
+  snap.ntpSynced = gWifi.ntpSynced();
+  snap.buzzerSilenced = gBuzzer.isSilenced(nowMs);
+  snap.buzzerSilenceLeftS = gBuzzer.silenceLeftS(nowMs);
+
+  gShared.publish(snap);
+}
+
+void printSerialStatus() {
+  char devId[40];
+  char ip[20];
+  gConfig.deviceId(devId, sizeof(devId));
+  gWifi.ipString(ip, sizeof(ip));
+  Serial.println("--- W2W v4.0 STATUS ---");
+  Serial.printf("DeviceId: %s | FW: %s | PinProfile: %s\n", devId, FW_VERSION,
+                Pins::kPinProfileName);
+  Serial.printf("Reset: %s | SafeMode: %s | Heap: %luB\n",
+                gSafety.resetReasonStr(),
+                gSafety.logic().isSafeMode() ? "YES" : "NO",
+                static_cast<unsigned long>(ESP.getFreeHeap()));
+  Serial.printf("Mode: %s | WiFi: %s | IP: %s | AP: %s | Cloud: %s\n",
+                toString(gSettings.connectionMode),
+                gWifi.staConnected() ? "UP" : "DOWN", ip,
+                gWifi.apSsid(), toString(gShared.cloudState()));
+  Serial.printf("Pairings: %u | OLED: %s (%s 0x%02X)\n",
+                gConfig.pairingCount(), gOled.detected() ? "OK" : "NONE",
+                toString(gDisplay.driver), gDisplay.i2cAddress);
+  Serial.printf("MQ2: raw=%u %.1f%% %s | DHT: %.1fC %.0f%% %s | NTU: %.1f [SIM]\n",
+                gMq2.reading().raw, gMq2.reading().pct,
+                toString(gMq2.reading().state), gDht.reading().tempC,
+                gDht.reading().humidity, toString(gDht.reading().state),
+                gTurbidity.reading().ntu);
+  Serial.printf("Outputs: S1=%s S3=%s S4=%s S5=%s | Lock=%s | Rev=%lu\n",
+                gReported.stage1On ? "ON" : "OFF",
+                gReported.stage3On ? "ON" : "OFF",
+                gReported.stage4On ? "ON" : "OFF",
+                gReported.stage5On ? "ON" : "OFF",
+                toString(gSafety.logic().currentLock(gGasAlarm, gTempAlarm)),
+                static_cast<unsigned long>(gReported.revision));
+  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | pin <digits> | status | factory-reset CONFIRM");
+}
+
+void handleSerialCommand(char* line) {
+  // Trim leading spaces
+  while (*line == ' ' || *line == '\t') ++line;
+  if (!line[0]) return;
+
+  // Tokenize up to 7 space-delimited args (never echo passwords/PIN!)
+  char* argv[7]{};
+  int argc = 0;
+  char* p = line;
+  while (*p && argc < 7) {
+    argv[argc++] = p;
+    while (*p && *p != ' ' && *p != '\t') ++p;
+    if (*p) {
+      *p++ = '\0';
+      while (*p == ' ' || *p == '\t') ++p;
+    }
+  }
+
+  if (strEq(argv[0], "status")) {
+    printSerialStatus();
+  } else if (strEq(argv[0], "wifi")) {
+    if (argc < 2) {
+      Serial.println("[CLI] Usage: wifi <ssid> <pass>");
+      return;
+    }
+    const char* pass = argc >= 3 ? argv[2] : "";
+    if (gConfig.setWifi(argv[1], pass)) {
+      Serial.printf("[CLI] Saved Wi-Fi SSID '%s' (reboot to apply cleanly)\n",
+                    argv[1]);
+    } else {
+      Serial.println("[CLI] Invalid Wi-Fi parameters");
+    }
+  } else if (strEq(argv[0], "cloud")) {
+    if (argc < 6) {
+      Serial.println(
+          "[CLI] Usage: cloud <apiKey> <dbUrl> <email> <pass> <deviceId>");
+      return;
+    }
+    if (gConfig.setCloud(argv[1], argv[2], argv[3], argv[4], argv[5])) {
+      gCmdProc.setDeviceId(argv[5]);
+      Serial.printf("[CLI] Saved Firebase config for deviceId '%s'\n", argv[5]);
+    } else {
+      Serial.println("[CLI] Invalid cloud config (https:// URL and valid deviceId required)");
+    }
+  } else if (strEq(argv[0], "pin")) {
+    if (argc < 2) {
+      Serial.println("[CLI] Usage: pin <6-8 digits>");
+      return;
+    }
+    if (gConfig.setPin(argv[1])) {
+      Serial.println("[CLI] PIN updated; all local pairings revoked");
+    } else {
+      Serial.println("[CLI] Invalid PIN (must be 6-8 digits)");
+    }
+  } else if (strEq(argv[0], "factory-reset")) {
+    if (argc == 2 && strEq(argv[1], "CONFIRM")) {
+      gMotors.stopAll(millis());
+      gRelays.allOff(millis());
+      gConfig.factoryReset();
+      Serial.println("[CLI] Factory reset complete; rebooting...");
+      Serial.flush();
+      ESP.restart();
+    } else {
+      Serial.println("[CLI] Usage: factory-reset CONFIRM");
+    }
+  } else {
+    Serial.println("[CLI] Unknown command. Type 'status' for help.");
+  }
+}
+
+void pollSerialConsole() {
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\r') continue;
+    if (c == '\n') {
+      gSerialBuf[gSerialLen] = '\0';
+      handleSerialCommand(gSerialBuf);
+      gSerialLen = 0;
+    } else if (gSerialLen + 1 < sizeof(gSerialBuf)) {
+      gSerialBuf[gSerialLen++] = c;
+    }
+  }
+}
+
+}  // namespace
+
+void setup() {
+  // 1. VERY FIRST ACTION: latch every output pin to its OFF level before
+  //    Serial, Wi-Fi, or any library initializes.
+  forceAllOutputsOffEarly();
+
+  Serial.begin(115200);
+  const uint32_t bootMs = millis();
+
+  Serial.println("\n====================================================");
+  Serial.printf(" Smart Waste-to-Wealth v%s (%s)\n", FW_VERSION, FW_BOARD);
+  Serial.printf(" %s | %s | %s\n", FW_ORG_BRAND, FW_DEVELOPER_NAME,
+                FW_DEVELOPER_DEPT);
+  Serial.printf(" Pin profile: %s | HW_POWER_BUDGET_VERIFIED=%d\n",
+                Pins::kPinProfileName, HW_POWER_BUDGET_VERIFIED);
+  Serial.printf(" Relay active-HIGH=%d | Buzzer active-HIGH=%d | MQ2 div=%.1f\n",
+                RELAY_GPIO_ACTIVE_HIGH, BUZZER_GPIO_ACTIVE_HIGH,
+                static_cast<double>(MQ2_DIVIDER_RATIO));
+  Serial.println("====================================================");
+
+  // 2. Configuration & shared state
+  gShared.begin();
+  gConfig.begin();
+  gSettings = gConfig.settings();
+  gDisplay = gConfig.displayConfig();
+  gDisplay.appliedMonoMs = bootMs;
+
+  char devId[40];
+  gConfig.deviceId(devId, sizeof(devId));
+
+  // 3. Hardware managers (all outputs remain OFF)
+  gMotors.begin();
+  gRelays.begin();
+  gBuzzer.begin();
+  gBuzzer.playStartup(bootMs);
+  gMq2.begin(bootMs);
+  gDht.begin(bootMs);
+  gTurbidity.begin(bootMs);
+
+  // 4. Crash-loop safe mode check
+  const bool safeMode = gSafety.beginBootCheck(0, gShared);
+
+  // 5. OLED display (optional; keeps running if absent)
+  gDisplay.detected = gOled.begin(gDisplay.driver);
+  gDisplay.i2cAddress = gOled.address();
+  gDisplay.driver = gOled.driver();
+
+  // 6. Command processor (single serialized queue + priority E-STOP slot)
+  HwCapabilities caps;
+  caps.stage1Verified = HW_STAGE1_VERIFIED != 0;
+  caps.stage3Verified = HW_STAGE3_VERIFIED != 0;
+  caps.stage4Verified = HW_STAGE4_VERIFIED != 0;
+  caps.stage5Verified = HW_STAGE5_VERIFIED != 0;
+  caps.powerBudgetVerified = HW_POWER_BUDGET_VERIFIED != 0;
+  gCmdProc.begin(devId, caps);
+
+  // 7. Wi-Fi (STA + SoftAP policy) & LocalServer (port 80 + UDP 4210)
+  gWifi.begin(gConfig, gSettings.connectionMode);
+
+  LocalServerDeps deps;
+  deps.cfg = &gConfig;
+  deps.shared = &gShared;
+  deps.cmdProc = &gCmdProc;
+  deps.wifi = &gWifi;
+  deps.motors = &gMotors;
+  deps.relays = &gRelays;
+  deps.buzzer = &gBuzzer;
+  deps.safety = &gSafety;
+  deps.reported = &gReported;
+  deps.settings = &gSettings;
+  deps.display = &gDisplay;
+  deps.gasAlarm = &gGasAlarm;
+  deps.tempAlarm = &gTempAlarm;
+  gLocal.begin(deps);
+
+  // Print SoftAP default reminder once (never print PIN or Wi-Fi password)
+  Serial.printf("[WIFI] SoftAP SSID: %s (change default SoftAP password & PIN!)\n",
+                gWifi.apSsid());
+
+  // 8. Initialize task watchdog covering loop() (core 1) and cloud task (core 0)
+  esp_task_wdt_init(CLOUD_WDT_TIMEOUT_S, true);
+  esp_task_wdt_add(nullptr);
+
+  // 9. Publish initial snapshot and start CloudManager task on core 0
+  publishSnapshotNow(bootMs);
+  gCloud.begin(gConfig, gShared, gCmdProc, gWifi, gSafety.resetReasonStr(),
+               safeMode);
+}
+
+void loop() {
+  esp_task_wdt_reset();
+  const uint32_t nowMs = millis();
+
+  // Feed cloud activity into SafetyLogic failsafe monitor on core 1
+  uint32_t cloudOkMs = 0;
+  if (gShared.consumeCloudActivity(cloudOkMs)) {
+    gSafety.logic().markCloudActivity(cloudOkMs);
+  }
+
+  // Track uptime stability for crash-loop safe-mode window
+  gSafety.tickBootStability(nowMs / 1000u);
+
+  // Update sensors
+  gMq2.update(nowMs, gSettings);
+  gDht.update(nowMs, gSettings);
+  gTurbidity.update(gRelays.pump().isOn(), nowMs);
+
+  gGasAlarm = gMq2.isAlarm();
+  gTempAlarm = gDht.isAlarm();
+  const bool gasFault = gMq2.isFault();
+  const bool dhtFault = gDht.isFault();
+
+  // Evaluate safety interlocks independently of network
+  const uint64_t nowEpoch = gWifi.nowEpochMs();
+  SafetyEvents sev =
+      gSafety.evaluate(gGasAlarm, gTempAlarm, gasFault, dhtFault,
+                       gMq2.reading().raw, gDht.reading().tempC, nowMs,
+                       nowEpoch, gSettings, gShared);
+  if (sev.triggerShutdownAll) {
+    gCmdProc.cancelStagger();
+    gMotors.stopAll(nowMs);
+    gRelays.allOff(nowMs);
+    gReported.stage1On = false;
+    gReported.stage1RampPct = 0;
+    gReported.stage3On = false;
+    gReported.stage4On = false;
+    gReported.stage4RampPct = 0;
+    gReported.stage5On = false;
+    gReported.revision++;
+    gShared.markReportedDirty();
+  } else if (sev.triggerShutdownMotors) {
+    gCmdProc.cancelStagger();
+    gMotors.stopAll(nowMs);
+    gReported.stage1On = false;
+    gReported.stage1RampPct = 0;
+    gReported.stage4On = false;
+    gReported.stage4RampPct = 0;
+    gReported.revision++;
+    gShared.markReportedDirty();
+  }
+
+  // Update staggered ALL_ON and process queued commands (cloud + priority E-STOP)
+  gCmdProc.updateStagger(nowMs, gReported, gSettings, gMotors, gRelays, gShared);
+  gCmdProc.processPending(gReported, gSettings, gDisplay, gMotors, gRelays,
+                          gBuzzer, gSafety, gConfig, gWifi, gShared, gGasAlarm,
+                          gTempAlarm);
+
+  // Update motor soft-start ramps and max-run timeouts
+  gMotors.update(nowMs, static_cast<uint32_t>(gSettings.motorMaxRunS));
+  if (gMotors.stage1().consumeTimedOut()) {
+    gReported.stage1On = false;
+    gReported.stage1RampPct = 0;
+    gReported.revision++;
+    gSafety.raiseOrUpdateAlert(AlertType::MOTOR_TIMEOUT, AlertLevel::WARNING,
+                               "Stage 1 motor reached motorMaxRunS timeout",
+                               static_cast<float>(gSettings.motorMaxRunS),
+                               nowEpoch, gShared);
+    gShared.markReportedDirty();
+  }
+  if (gMotors.stage4().consumeTimedOut()) {
+    gReported.stage4On = false;
+    gReported.stage4RampPct = 0;
+    gReported.revision++;
+    gSafety.raiseOrUpdateAlert(AlertType::MOTOR_TIMEOUT, AlertLevel::WARNING,
+                               "Stage 4 motor reached motorMaxRunS timeout",
+                               static_cast<float>(gSettings.motorMaxRunS),
+                               nowEpoch, gShared);
+    gShared.markReportedDirty();
+  }
+
+  // Update non-blocking buzzer alarm priority
+  BuzzerPattern bp = BuzzerPattern::NONE;
+  if (gGasAlarm) bp = BuzzerPattern::GAS;
+  else if (gSafety.logic().isEmergencyLatched() || gSafety.logic().isSafeMode()) {
+    bp = BuzzerPattern::EMERGENCY;
+  } else if (gTempAlarm) bp = BuzzerPattern::TEMP;
+  else if (gasFault || dhtFault) bp = BuzzerPattern::FAULT;
+  gBuzzer.setPattern(bp, nowMs);
+  gBuzzer.update(nowMs);
+
+  // Network & Local LAN server
+  gWifi.update(nowMs, gSettings.connectionMode, gConfig.wifi());
+  gLocal.update(nowMs);
+
+  // Publish shared snapshot periodically (and update OLED <= 3.3 Hz)
+  if (static_cast<uint32_t>(nowMs - gLastSnapshotMs) >= 250u) {
+    gLastSnapshotMs = nowMs;
+    publishSnapshotNow(nowMs);
+  }
+  TelemetrySnapshot latestSnap = gShared.read();
+  if (gOled.update(nowMs, latestSnap, gDisplay)) {
+    gConfig.saveDisplayConfig(gDisplay);
+    gShared.markDisplayDirty();
+  }
+
+  pollSerialConsole();
+
+  // Brief yield (1 ms) keeps FreeRTOS idle task healthy without hurting safety paths.
+  delay(1);
+}

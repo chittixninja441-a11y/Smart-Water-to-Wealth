@@ -1,0 +1,49 @@
+{
+  "tag": "v4.0.0",
+  "title": "Smart Waste-to-Wealth v4.0.0",
+  "repo": "chittixninja441-a11y/Smart-Water-to-Wealth",
+  "draft": true,
+  "published": false,
+  "generatedAt": "2026-12-23",
+  "hardwareHold": true,
+  "powerBudgetVerified": false,
+  "notesFile": "Releases/RELEASE_NOTES_v4.0.0.md",
+  "assets": [
+    {
+      "path": "Releases/Android/SmartWasteToWealth-v4.0.0.apk",
+      "releaseName": "SmartWasteToWealth-v4.0.0.apk",
+      "sizeBytes": 56318287,
+      "sha256": "9485c59d68093447ddbce1af9d75b63534f53a8536d129f600528f9639be8f71",
+      "signing": "permanent release keystore (CN=Code with Akki, cert SHA-256 ef74bd8cb3195ee0f683d6afe8f0695a51418cf387f01d98cca9be1ea778aabb)"
+    },
+    {
+      "path": "Releases/Windows/SmartWasteToWealth-v4.0.0-windows-x64.zip",
+      "releaseName": "SmartWasteToWealth-v4.0.0-windows-x64.zip",
+      "sizeBytes": 13773499,
+      "sha256": "706a33f3037d38d0e08622a0d4074247554b4b113e198c18546a40a77d381f18"
+    },
+    {
+      "path": "Releases/Firmware/firmware.bin",
+      "releaseName": "w2w-firmware-v4.0.0.bin",
+      "sizeBytes": 1142208,
+      "sha256": "fa945a527d6d4afb325ce4d8ae8d940051ad119e5b3d9e63111611aee042531d",
+      "note": "Compiled locally with secrets.h (API key + DB URL seeded, Wi-Fi and device login blank). CI builds clean binary without secrets.h."
+    },
+    {
+      "path": "Releases/Firmware/bootloader.bin",
+      "releaseName": "bootloader.bin",
+      "sizeBytes": 17536,
+      "sha256": "3d234a7471f67b013686dabd4dee7c1fa915c9928463616a94bc9297acf1abf8"
+    },
+    {
+      "path": "Releases/Firmware/partitions.bin",
+      "releaseName": "partitions.bin",
+      "sizeBytes": 3072,
+      "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1"
+    },
+    {
+      "path": "Releases/SHA256SUMS.txt",
+      "releaseName": "SHA256SUMS.txt"
+    }
+  ]
+}

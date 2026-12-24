@@ -1,0 +1,24 @@
+# Node dependencies
+node_modules/
+tests/node_modules/
+
+# Firebase CLI & emulator logs / runtime artifacts
+firebase-debug*.log
+database-debug.log
+auth-debug.log
+ui-debug.log
+.runtimeconfig.json
+.firebase/
+
+# Service account & local credentials (never commit)
+*service-account*.json
+*-firebase-adminsdk-*.json
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# Local temporary provisioning payloads
+provision.local.json
+database.seed.local.json
