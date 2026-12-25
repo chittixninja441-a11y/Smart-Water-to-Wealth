@@ -23,20 +23,35 @@ class CloudManager {
   static void taskTrampoline(void* arg);
   void taskLoop();
   void setState(CloudState st);
+  void resetTlsSocket();
+  void recordNetSuccess();
+  void recordNetFailure(const char* context);
+  void handleHttpError(const char* method, const char* url, int code,
+                       const String& resp, bool countAsNetFailure = true);
 
   bool ensureHttpsHost(const char* url);
   bool httpRequest(const char* method, const char* url, const char* contentType,
-                   const char* body, int& outCode, String& outResp);
+                   const char* body, int& outCode, String& outResp,
+                   bool countAsNetFailure = true);
   bool signIn(const CloudCredentials& creds);
   bool refreshIdToken(const CloudCredentials& creds);
   bool bootstrapAfterAuth(const CloudCredentials& creds);
-  bool pollCommands(const CloudCredentials& creds);
-  bool processAcks(const CloudCredentials& creds);
-  bool pushDirtyNodes(const CloudCredentials& creds, const TelemetrySnapshot& snap);
-  bool publishTelemetry(const CloudCredentials& creds, const TelemetrySnapshot& snap);
-  bool publishHeartbeat(const CloudCredentials& creds, const TelemetrySnapshot& snap,
-                        bool calibrateBootTime);
-  void recordAckIdAndPrune(const CloudCredentials& creds, const char* cmdId);
+  bool pollCommands(const CloudCredentials& creds, uint8_t& outEnqueued);
+  bool processAcks(const CloudCredentials& creds, uint8_t maxAcks,
+                   uint8_t& outProcessed);
+  bool pushUrgentDirtyNodes(const CloudCredentials& creds,
+                            const TelemetrySnapshot& snap, bool& outDidWork);
+  bool pushOneBackgroundDirtyNode(const CloudCredentials& creds,
+                                  const TelemetrySnapshot& snap,
+                                  bool& outDidWork);
+  bool publishTelemetryLatest(const CloudCredentials& creds,
+                              const TelemetrySnapshot& snap);
+  bool publishTelemetryHistory(const CloudCredentials& creds,
+                               const TelemetrySnapshot& snap);
+  bool publishHeartbeat(const CloudCredentials& creds,
+                        const TelemetrySnapshot& snap, bool calibrateBootTime);
+  void recordAckId(const char* cmdId);
+  bool pruneOneAck(const CloudCredentials& creds);
   bool isInFlight(const char* cmdId) const;
   void addInFlight(const char* cmdId);
   void removeInFlight(const char* cmdId);
@@ -53,24 +68,51 @@ class CloudManager {
   HTTPClient http_;
   char currentHost_[96] = "";
   bool tlsInitialized_ = false;
+  uint32_t lastTlsOkMs_ = 0;
+
+  // Diagnostics & link counters
+  uint32_t reuseHitCount_ = 0;
+  uint32_t tlsHandshakeCount_ = 0;
+  uint32_t deadSocketRetries_ = 0;
+  uint32_t lowHeapDeferrals_ = 0;
+  uint32_t lastLowHeapLogMs_ = 0;
+  uint32_t lastOkSummaryLogMs_ = 0;
+  uint32_t lastReqMs_ = 0;
 
   CloudState state_ = CloudState::DISCONNECTED;
   String idToken_;
   String refreshToken_;
   uint32_t tokenObtainedMs_ = 0;
   uint32_t tokenExpiresMs_ = 0;
+  uint32_t lastAuthRefreshMs_ = 0;
+  bool tokenRefreshNeeded_ = false;
   bool bootstrapped_ = false;
+  bool staleCommandsCleared_ = false;
   bool metaBootAtSynced_ = false;
-  uint32_t backoffMs_ = 5000u;
-  uint32_t nextAuthAttemptMs_ = 0;
-  uint32_t netBackoffMs_ = 5000u;
+
+  CloudRetryPolicy netRetry_;
   uint32_t nextNetAttemptMs_ = 0;
+  uint32_t nextHeapAttemptMs_ = 0;
+  uint32_t authBackoffMs_ = 5000u;
+  uint32_t nextAuthAttemptMs_ = 0;
+  uint32_t permDeniedPollUntilMs_ = 0;
+  uint32_t permDeniedDirtyUntilMs_ = 0;
   uint32_t ntpWaitStartMs_ = 0;
+
   bool lastTransportFail_ = false;
+  bool lastHeapDeferred_ = false;
+  bool lastPermDenied_ = false;
+  bool lastServerTransientFail_ = false;
+  HttpAuthErrorKind lastAuthError_ = HttpAuthErrorKind::NONE;
+
   uint32_t lastPollMs_ = 0;
   uint32_t lastTelemetryMs_ = 0;
   uint32_t lastHeartbeatMs_ = 0;
   uint32_t hbSeq_ = 0;
+  uint32_t telemetryPublishSeq_ = 0;
+  uint32_t historySlotSeq_ = 0;
+  bool historyPending_ = false;
+  uint32_t pendingHistoryPublishSeq_ = 0;
 
   // In-flight cloud command IDs (avoid re-enqueueing before delete)
   char inFlight_[24][32]{};

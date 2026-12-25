@@ -71,12 +71,8 @@ class CommandProcessor {
 
   CommandCore core_;
   QueueHandle_t cmdQueue_ = nullptr;
+  QueueHandle_t estopQueue_ = nullptr;
   QueueHandle_t cloudAckQueue_ = nullptr;
-
-  // Dedicated priority slot so EMERGENCY_STOP can never be dropped if full.
-  SemaphoreHandle_t estopMutex_ = nullptr;
-  bool estopPending_ = false;
-  CommandInput estopCmd_;
 
   // Non-blocking staggered ALL_ON state
   bool staggerActive_ = false;

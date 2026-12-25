@@ -309,4 +309,33 @@ bool evaluateBootCrashLoop(BootCrashState& state, bool isAbnormalReset,
 void recordBootUptime(BootCrashState& state, uint32_t uptimeS);
 void clearBootCrashState(BootCrashState& state);
 
+// ---- Cloud link policy helpers (pure, host unit-tested) ----
+enum class HttpAuthErrorKind : uint8_t {
+  NONE = 0,
+  TOKEN_EXPIRED = 1,
+  PERMISSION_DENIED = 2,
+  UNKNOWN_401 = 3,
+};
+
+HttpAuthErrorKind classifyHttpAuthError(int httpCode, const char* respBody);
+void extractUrlPathNoQuery(const char* url, char* out, size_t outSize);
+bool shouldRetryDeadKeepAlive(const char* method, bool wasReused, int httpCode);
+bool shouldWriteTelemetryHistory(uint32_t publishSeq, uint32_t everyN = 5);
+
+struct CloudRetryPolicy {
+  static constexpr uint8_t kBackoffThreshold = 3;
+  static constexpr uint32_t kMaxBaseBackoffMs = 12000u;
+
+  uint8_t consecutiveFailures = 0;
+
+  void reset();
+  // Records one network/transient failure. Returns true once state should show BACKOFF.
+  bool recordFailure();
+  bool shouldShowBackoff() const {
+    return consecutiveFailures >= kBackoffThreshold;
+  }
+  // Computes jittered delay (base + 0..25% jitter). Capped at 15s (half of 30s failsafe).
+  uint32_t nextRetryDelayMs(uint32_t randPermille) const;
+};
+
 }  // namespace w2w

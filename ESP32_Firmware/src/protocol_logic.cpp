@@ -1280,4 +1280,102 @@ void recordBootUptime(BootCrashState& state, uint32_t uptimeS) {
   state.checksum = computeBootChecksum(state);
 }
 
+// ---- Cloud link policy helpers ----
+namespace {
+bool containsCaseInsensitive(const char* haystack, const char* needle) {
+  if (!haystack || !needle || !needle[0]) return false;
+  for (size_t i = 0; haystack[i] != '\0'; ++i) {
+    size_t j = 0;
+    while (needle[j] != '\0' && haystack[i + j] != '\0' &&
+           toLowerAscii(haystack[i + j]) == toLowerAscii(needle[j])) {
+      ++j;
+    }
+    if (needle[j] == '\0') return true;
+  }
+  return false;
+}
+}  // namespace
+
+HttpAuthErrorKind classifyHttpAuthError(int httpCode, const char* respBody) {
+  if (httpCode == 403) return HttpAuthErrorKind::PERMISSION_DENIED;
+  if (httpCode != 401) return HttpAuthErrorKind::NONE;
+  if (!respBody || !respBody[0]) return HttpAuthErrorKind::UNKNOWN_401;
+
+  if (containsCaseInsensitive(respBody, "permission denied") ||
+      containsCaseInsensitive(respBody, "permission_denied")) {
+    return HttpAuthErrorKind::PERMISSION_DENIED;
+  }
+  if (containsCaseInsensitive(respBody, "expired") ||
+      containsCaseInsensitive(respBody, "invalid auth") ||
+      containsCaseInsensitive(respBody, "invalid token") ||
+      containsCaseInsensitive(respBody, "could not parse") ||
+      containsCaseInsensitive(respBody, "auth token") ||
+      containsCaseInsensitive(respBody, "unauthorized")) {
+    return HttpAuthErrorKind::TOKEN_EXPIRED;
+  }
+  return HttpAuthErrorKind::UNKNOWN_401;
+}
+
+void extractUrlPathNoQuery(const char* url, char* out, size_t outSize) {
+  if (!out || outSize == 0) return;
+  out[0] = '\0';
+  if (!url || !url[0]) {
+    copyStr(out, outSize, "/");
+    return;
+  }
+  const char* p = strstr(url, "://");
+  p = p ? (p + 3) : url;
+  // Advance past host[:port] to first '/' (or query/fragment/end)
+  while (*p && *p != '/' && *p != '?' && *p != '#') ++p;
+  if (*p != '/') {
+    copyStr(out, outSize, "/");
+    return;
+  }
+  size_t i = 0;
+  while (p[i] && p[i] != '?' && p[i] != '#' && i + 1 < outSize) {
+    out[i] = p[i];
+    ++i;
+  }
+  out[i] = '\0';
+}
+
+bool shouldRetryDeadKeepAlive(const char* method, bool wasReused, int httpCode) {
+  if (!wasReused || httpCode > 0 || !method) return false;
+  return strEq(method, "GET") || strEq(method, "PUT") ||
+         strEq(method, "DELETE");
+}
+
+bool shouldWriteTelemetryHistory(uint32_t publishSeq, uint32_t everyN) {
+  if (publishSeq == 0) return false;
+  if (publishSeq == 1) return true;
+  if (everyN == 0) return false;
+  return (publishSeq % everyN) == 0;
+}
+
+void CloudRetryPolicy::reset() { consecutiveFailures = 0; }
+
+bool CloudRetryPolicy::recordFailure() {
+  if (consecutiveFailures < 255) {
+    ++consecutiveFailures;
+  }
+  return consecutiveFailures >= kBackoffThreshold;
+}
+
+uint32_t CloudRetryPolicy::nextRetryDelayMs(uint32_t randPermille) const {
+  uint32_t base = 0;
+  switch (consecutiveFailures) {
+    case 0: return 0;
+    case 1: base = 1000u; break;
+    case 2: base = 2000u; break;
+    case 3: base = 3000u; break;
+    case 4: base = 5000u; break;
+    case 5: base = 8000u; break;
+    default: base = kMaxBaseBackoffMs; break;
+  }
+  const uint32_t clampedPermille = randPermille % 1001u;
+  // Add 0..25% jitter (base=12000 -> 12000..15000 ms).
+  const uint32_t jitter = (base * clampedPermille) / 4000u;
+  return base + jitter;
+}
+
 }  // namespace w2w

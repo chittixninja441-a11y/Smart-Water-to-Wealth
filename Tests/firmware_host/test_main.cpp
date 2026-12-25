@@ -647,6 +647,140 @@ void testHmacVectors() {
   pass("hmac_test_vectors");
 }
 
+void testCloudLinkPolicy() {
+  // 401 vs 403 classification (token expired vs rules permission denied)
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(403, "{\"error\":\"Permission denied\"}")),
+                static_cast<int>(HttpAuthErrorKind::PERMISSION_DENIED), "403 is permission denied");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(401, "{\"error\":\"Permission denied\"}")),
+                static_cast<int>(HttpAuthErrorKind::PERMISSION_DENIED), "401 permission denied kept separate");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(401, "{\"error\":\"Auth token is expired\"}")),
+                static_cast<int>(HttpAuthErrorKind::TOKEN_EXPIRED), "401 expired classified");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(401, "{\"error\":\"Could not parse auth token.\"}")),
+                static_cast<int>(HttpAuthErrorKind::TOKEN_EXPIRED), "401 parse error classified");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(401, "{\"error\":\"Invalid auth token\"}")),
+                static_cast<int>(HttpAuthErrorKind::TOKEN_EXPIRED), "401 invalid token classified");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(401, "{\"error\":\"mystery\"}")),
+                static_cast<int>(HttpAuthErrorKind::UNKNOWN_401), "401 unknown classified");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(401, "")),
+                static_cast<int>(HttpAuthErrorKind::UNKNOWN_401), "401 empty body unknown");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(200, "null")),
+                static_cast<int>(HttpAuthErrorKind::NONE), "200 is NONE");
+  EXPECT_EQ_INT(static_cast<int>(classifyHttpAuthError(500, "err")),
+                static_cast<int>(HttpAuthErrorKind::NONE), "500 is NONE");
+
+  // URL path sanitization must never leak ?auth= or ?key=
+  char path[128];
+  extractUrlPathNoQuery(
+      "https://smart-waste-to-wealth-default-rtdb.firebaseio.com/devices/w2w-esp32-01/commands.json?auth=SECRET_TOKEN_123",
+      path, sizeof(path));
+  EXPECT_STR_EQ(path, "/devices/w2w-esp32-01/commands.json", "auth query stripped");
+  EXPECT_TRUE(strstr(path, "SECRET") == nullptr && strstr(path, "auth=") == nullptr,
+              "no secret in sanitized path");
+  extractUrlPathNoQuery(
+      "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIzaFakeKey#frag",
+      path, sizeof(path));
+  EXPECT_STR_EQ(path, "/v1/accounts:signInWithPassword", "api key query stripped");
+  extractUrlPathNoQuery("https://example.com", path, sizeof(path));
+  EXPECT_STR_EQ(path, "/", "empty path defaults to /");
+
+  // Dead keep-alive socket retry eligibility
+  EXPECT_TRUE(shouldRetryDeadKeepAlive("GET", true, -1), "GET reused retry");
+  EXPECT_TRUE(shouldRetryDeadKeepAlive("PUT", true, -11), "PUT reused retry");
+  EXPECT_TRUE(shouldRetryDeadKeepAlive("DELETE", true, -3), "DELETE reused retry");
+  EXPECT_TRUE(!shouldRetryDeadKeepAlive("POST", true, -1), "POST never retried");
+  EXPECT_TRUE(!shouldRetryDeadKeepAlive("GET", false, -1), "fresh socket not retried here");
+  EXPECT_TRUE(!shouldRetryDeadKeepAlive("GET", true, 401), "HTTP response not dead socket");
+
+  // Telemetry history cadence (first publish + every 5th)
+  EXPECT_TRUE(!shouldWriteTelemetryHistory(0, 5), "seq 0 skip");
+  EXPECT_TRUE(shouldWriteTelemetryHistory(1, 5), "seq 1 writes");
+  EXPECT_TRUE(!shouldWriteTelemetryHistory(2, 5), "seq 2 skip");
+  EXPECT_TRUE(!shouldWriteTelemetryHistory(4, 5), "seq 4 skip");
+  EXPECT_TRUE(shouldWriteTelemetryHistory(5, 5), "seq 5 writes");
+  EXPECT_TRUE(shouldWriteTelemetryHistory(10, 5), "seq 10 writes");
+
+  // Backoff only after 3 consecutive failures, jittered & capped at 15s (< 30s failsafe)
+  CloudRetryPolicy policy;
+  EXPECT_TRUE(!policy.shouldShowBackoff(), "initial not backoff");
+  EXPECT_TRUE(!policy.recordFailure(), "fail 1 does not show backoff");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(0), 1000, "fail 1 min 1000ms");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(1000), 1250, "fail 1 max 1250ms");
+
+  EXPECT_TRUE(!policy.recordFailure(), "fail 2 does not show backoff");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(0), 2000, "fail 2 min 2000ms");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(1000), 2500, "fail 2 max 2500ms");
+
+  EXPECT_TRUE(policy.recordFailure(), "fail 3 enters backoff");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(0), 3000, "fail 3 min 3000ms");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(1000), 3750, "fail 3 max 3750ms");
+
+  policy.recordFailure();  // 4
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(0), 5000, "fail 4 min 5000ms");
+  policy.recordFailure();  // 5
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(0), 8000, "fail 5 min 8000ms");
+  for (int i = 0; i < 6; ++i) policy.recordFailure();
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(0), 12000, "capped min 12000ms");
+  EXPECT_EQ_INT(policy.nextRetryDelayMs(1000), 15000, "capped max 15000ms");
+  EXPECT_TRUE(policy.nextRetryDelayMs(1000) < 30000u, "strictly below 30s failsafe");
+
+  policy.reset();
+  EXPECT_TRUE(!policy.shouldShowBackoff() && policy.consecutiveFailures == 0,
+              "reset clears backoff");
+
+  pass("cloud_link_policy");
+}
+
+void testPendingLiveEstopRejectedAfterReboot() {
+  // Exact timestamps/IDs from the two pending cloud EMERGENCY_STOP commands
+  // observed in Phase 0 (2026-12-24 20:06 IST).
+  const uint64_t cmd1CreatedAt = 1798122991471ULL;
+  const uint64_t cmd2CreatedAt = 1798122994589ULL;
+  const uint64_t rebootAt = 1798169000000ULL;
+
+  auto cmd1 = makeCmd("c1798122990618-9bae8b2f", "cloud",
+                      "MRyqlV9rSZUaNogfnKpp7pdQfDK2",
+                      CommandAction::EMERGENCY_STOP, cmd1CreatedAt, 20000, 100);
+  cmd1.priority = 10;
+  copyStr(cmd1.reason, sizeof(cmd1.reason), "Operator emergency stop");
+
+  auto cmd2 = makeCmd("c1798122993728-7b2c58f3", "cloud",
+                      "MRyqlV9rSZUaNogfnKpp7pdQfDK2",
+                      CommandAction::EMERGENCY_STOP, cmd2CreatedAt, 20000, 100);
+  cmd2.priority = 10;
+  copyStr(cmd2.reason, sizeof(cmd2.reason), "Operator emergency stop");
+
+  auto verifyCase = [&](const TimeContext& tc, const char* label) {
+    CommandCore core;
+    HwCapabilities caps;
+    core.reset("w2w-esp32-01", caps);
+    ReportedState rep;
+    SystemSettings set;
+    DisplayState disp;
+    SafetyLogic safety;
+    safety.reset();
+
+    auto r1 = core.process(cmd1, tc, rep, set, disp, safety, false, false);
+    auto r2 = core.process(cmd2, tc, rep, set, disp, safety, false, false);
+    EXPECT_EQ_INT(static_cast<int>(r1.ack.status),
+                  static_cast<int>(CommandStatus::EXPIRED), label);
+    EXPECT_EQ_INT(static_cast<int>(r2.ack.status),
+                  static_cast<int>(CommandStatus::EXPIRED), label);
+    EXPECT_TRUE(!r1.effects.emergencyStop && !r2.effects.emergencyStop, label);
+    EXPECT_TRUE(!rep.emergency && !safety.isEmergencyLatched(), label);
+  };
+
+  verifyCase(makeTime(true, rebootAt, rebootAt + 5000, 5000),
+             "ntp reboot rejects pending estops");
+  verifyCase(makeTime(false, rebootAt, 0, 5000),
+             "server-anchored unsynced reboot rejects pending estops");
+  TimeContext unanchored;
+  unanchored.nowMonoMs = 5000;
+  unanchored.nowMonoMs64 = 5000;
+  verifyCase(unanchored, "unanchored clock rejects pending estops");
+
+  pass("pending_live_estops_rejected_after_reboot");
+}
+
 }  // namespace
 
 int main() {
@@ -662,6 +796,8 @@ int main() {
   testSettingsClampingAndDisplaySanitize();
   testCrashLoopSafeMode();
   testHmacVectors();
+  testCloudLinkPolicy();
+  testPendingLiveEstopRejectedAfterReboot();
 
   printf("\nHost tests summary: %d passed, %d failed\n", gPassed, gFailed);
   return gFailed == 0 ? 0 : 1;

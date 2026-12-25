@@ -240,21 +240,18 @@ void CommandProcessor::begin(const char* deviceId, const HwCapabilities& caps) {
   if (!cmdQueue_) {
     cmdQueue_ = xQueueCreate(COMMAND_QUEUE_LEN, sizeof(CommandInput));
   }
+  if (!estopQueue_) {
+    estopQueue_ = xQueueCreate(4, sizeof(CommandInput));
+  }
   if (!cloudAckQueue_) {
     cloudAckQueue_ = xQueueCreate(COMMAND_QUEUE_LEN, sizeof(CommandAck));
-  }
-  if (!estopMutex_) {
-    estopMutex_ = xSemaphoreCreateMutex();
   }
 }
 
 bool CommandProcessor::enqueueCloud(const CommandInput& cmd) {
   if (cmd.action == CommandAction::EMERGENCY_STOP || cmd.priority >= 10) {
-    xSemaphoreTake(estopMutex_, portMAX_DELAY);
-    estopCmd_ = cmd;
-    estopPending_ = true;
-    xSemaphoreGive(estopMutex_);
-    return true;
+    if (!estopQueue_) return false;
+    return xQueueSend(estopQueue_, &cmd, 0) == pdTRUE;
   }
   if (!cmdQueue_) return false;
   return xQueueSend(cmdQueue_, &cmd, 0) == pdTRUE;
@@ -405,19 +402,9 @@ void CommandProcessor::processPending(
     MotorManager& motors, RelayManager& relays, BuzzerManager& buzzer,
     SafetyManager& safety, ConfigManager& cfg, WifiManager& wifi,
     SharedState& shared, bool gasAlarmActive, bool tempAlarmActive) {
-  // Always drain priority EMERGENCY_STOP slot first.
-  while (true) {
-    CommandInput prio;
-    bool hasPrio = false;
-    xSemaphoreTake(estopMutex_, portMAX_DELAY);
-    if (estopPending_) {
-      prio = estopCmd_;
-      estopPending_ = false;
-      hasPrio = true;
-    }
-    xSemaphoreGive(estopMutex_);
-    if (!hasPrio) break;
-
+  // Always drain priority EMERGENCY_STOP queue first (never overwrites pending E-STOPs).
+  CommandInput prio;
+  while (estopQueue_ && xQueueReceive(estopQueue_, &prio, 0) == pdTRUE) {
     TimeContext tc;
     tc.ntpSynced = wifi.ntpSynced();
     tc.nowEpochMs = wifi.nowEpochMs();

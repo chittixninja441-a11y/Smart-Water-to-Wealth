@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <WiFi.h>
+#include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,8 +17,15 @@
 namespace w2w {
 
 namespace {
-constexpr uint32_t kMinHeapForTls = 36000u;
+constexpr uint32_t kMinHeapForNewTls = 36000u;
+constexpr uint32_t kMinHeapForReusedTls = 24000u;
+constexpr uint32_t kMaxKeepAliveIdleMs = 45000u;
 constexpr uint32_t kTokenRefreshMarginMs = 300000u;  // 5 minutes before expiry
+constexpr uint32_t kAuthRefreshCooldownMs = 30000u;
+constexpr uint32_t kPermDeniedPollCooldownMs = 5000u;
+constexpr uint32_t kPermDeniedDirtyCooldownMs = 15000u;
+constexpr uint32_t kHeapDeferDelayMs = 1000u;
+constexpr uint32_t kTelemetryHistoryEveryN = 5u;  // 5 * 3s = 15s (120 slots = 30 min)
 
 void extractHost(const char* url, char* out, size_t outSize) {
   out[0] = '\0';
@@ -32,8 +40,9 @@ void extractHost(const char* url, char* out, size_t outSize) {
   out[i] = '\0';
 }
 
-void writeTelemetryJson(const TelemetrySnapshot& s, JsonObject obj) {
-  obj["seq"] = s.seq;
+void writeTelemetryJson(const TelemetrySnapshot& s, uint32_t publishSeq,
+                        JsonObject obj) {
+  obj["seq"] = publishSeq;
   obj["ts"] = s.ts;
   obj["uptimeMs"] = s.uptimeMs;
 
@@ -170,6 +179,8 @@ String urlEncodeForm(const String& in) {
   }
   return out;
 }
+
+uint32_t randomPermille() { return esp_random() % 1001u; }
 }  // namespace
 
 void CloudManager::begin(ConfigManager& cfg, SharedState& shared,
@@ -192,9 +203,11 @@ void CloudManager::begin(ConfigManager& cfg, SharedState& shared,
   tls_.setCACert(kGoogleRootCAs);
   tls_.setHandshakeTimeout(10);
   tlsInitialized_ = true;
-  // Disable HTTPClient connection reuse: Arduino-ESP32 2.0.17 + WiFiClientSecure
-  // hits start_ssl_client: -1 when reusing a socket closed by Firebase/hotspots.
-  http_.setReuse(false);
+
+  // Enable HTTP/1.1 keep-alive to reuse the RTDB TLS session across requests.
+  // Dead sockets (e.g. closed by Firebase/hotspot, start_ssl_client: -1) are
+  // detected, torn down, and retried once cleanly on a fresh TLS connection.
+  http_.setReuse(true);
   http_.setConnectTimeout(8000);
   http_.setTimeout(10000);
 
@@ -213,13 +226,96 @@ void CloudManager::setState(CloudState st) {
   }
 }
 
+void CloudManager::resetTlsSocket() {
+  http_.end();
+  tls_.stop();
+  currentHost_[0] = '\0';
+  lastTlsOkMs_ = 0;
+}
+
+void CloudManager::recordNetSuccess() {
+  netRetry_.reset();
+  nextNetAttemptMs_ = 0;
+  if (shared_) {
+    shared_->setLastCloudOkMonoMs(millis());
+  }
+  if (bootstrapped_ && state_ != CloudState::ONLINE) {
+    setState(CloudState::ONLINE);
+  }
+}
+
+void CloudManager::recordNetFailure(const char* context) {
+  const bool showBackoff = netRetry_.recordFailure();
+  const uint32_t delayMs = netRetry_.nextRetryDelayMs(randomPermille());
+  nextNetAttemptMs_ = millis() + delayMs;
+  if (showBackoff) {
+    setState(CloudState::BACKOFF);
+  }
+  Serial.printf("[CLOUD] %s failure %u/%u -> retry in %lums (state=%s)\n",
+                context, netRetry_.consecutiveFailures,
+                CloudRetryPolicy::kBackoffThreshold,
+                static_cast<unsigned long>(delayMs), toString(state_));
+}
+
+void CloudManager::handleHttpError(const char* method, const char* url, int code,
+                                   const String& resp, bool countAsNetFailure) {
+  char safePath[128];
+  extractUrlPathNoQuery(url, safePath, sizeof(safePath));
+  lastAuthError_ = classifyHttpAuthError(code, resp.c_str());
+
+  if (lastAuthError_ == HttpAuthErrorKind::PERMISSION_DENIED) {
+    lastPermDenied_ = true;
+    Serial.printf(
+        "[CLOUD] Permission denied (HTTP %d) on %s %s — check RTDB rules (token kept)\n",
+        code, method, safePath);
+    return;
+  }
+
+  if (lastAuthError_ == HttpAuthErrorKind::TOKEN_EXPIRED) {
+    Serial.printf(
+        "[CLOUD] Auth token expired/invalid (HTTP %d) on %s %s — refreshing token\n",
+        code, method, safePath);
+    tokenRefreshNeeded_ = true;
+    return;
+  }
+
+  if (lastAuthError_ == HttpAuthErrorKind::UNKNOWN_401) {
+    const uint32_t nowMs = millis();
+    if (static_cast<uint32_t>(nowMs - lastAuthRefreshMs_) >=
+        kAuthRefreshCooldownMs) {
+      Serial.printf(
+          "[CLOUD] HTTP 401 on %s %s (reason unclear) — trying token refresh\n",
+          method, safePath);
+      tokenRefreshNeeded_ = true;
+    } else {
+      lastPermDenied_ = true;
+      Serial.printf(
+          "[CLOUD] HTTP 401 on %s %s right after refresh — likely rules denial (token kept)\n",
+          method, safePath);
+    }
+    return;
+  }
+
+  if (code == 408 || code == 429 || code >= 500) {
+    lastServerTransientFail_ = true;
+    Serial.printf("[CLOUD] Transient HTTP %d on %s %s (%lums)\n", code, method,
+                  safePath, static_cast<unsigned long>(lastReqMs_));
+    if (countAsNetFailure) {
+      recordNetFailure("Server HTTP");
+    }
+    return;
+  }
+
+  Serial.printf("[CLOUD] HTTP %d on %s %s (%lums)\n", code, method, safePath,
+                static_cast<unsigned long>(lastReqMs_));
+}
+
 bool CloudManager::ensureHttpsHost(const char* url) {
   char host[96];
   extractHost(url, host, sizeof(host));
   if (!host[0]) return false;
   if (!strEq(host, currentHost_)) {
-    http_.end();
-    tls_.stop();
+    resetTlsSocket();
     copyStr(currentHost_, sizeof(currentHost_), host);
   }
   return true;
@@ -227,83 +323,181 @@ bool CloudManager::ensureHttpsHost(const char* url) {
 
 bool CloudManager::httpRequest(const char* method, const char* url,
                                const char* contentType, const char* body,
-                               int& outCode, String& outResp) {
+                               int& outCode, String& outResp,
+                               bool countAsNetFailure) {
   outCode = -1;
   outResp = "";
   lastTransportFail_ = false;
+  lastHeapDeferred_ = false;
+  lastPermDenied_ = false;
+  lastServerTransientFail_ = false;
+  lastAuthError_ = HttpAuthErrorKind::NONE;
+
   esp_task_wdt_reset();
   if (!tlsInitialized_ || !url || strncmp(url, "https://", 8) != 0) {
     lastTransportFail_ = true;
     return false;
   }
-  if (ESP.getFreeHeap() < kMinHeapForTls) {
-    Serial.printf("[CLOUD] Low heap (%luB), deferring TLS\n",
-                  static_cast<unsigned long>(ESP.getFreeHeap()));
-    lastTransportFail_ = true;
-    return false;
-  }
-  if (!ensureHttpsHost(url)) {
+
+  char host[96];
+  extractHost(url, host, sizeof(host));
+  if (!host[0]) {
     lastTransportFail_ = true;
     return false;
   }
 
-  if (!http_.begin(tls_, url)) {
-    currentHost_[0] = '\0';
-    lastTransportFail_ = true;
-    return false;
-  }
-  if (contentType && contentType[0]) {
-    http_.addHeader("Content-Type", contentType);
-  }
-  const uint8_t* payload =
-      body ? reinterpret_cast<const uint8_t*>(body) : nullptr;
-  const size_t len = body ? strlen(body) : 0;
+  char safePath[128];
+  extractUrlPathNoQuery(url, safePath, sizeof(safePath));
 
-  const uint32_t reqStartMs = millis();
-  if (strEq(method, "GET")) outCode = http_.GET();
-  else if (strEq(method, "PUT")) outCode = http_.PUT(const_cast<uint8_t*>(payload), len);
-  else if (strEq(method, "POST")) outCode = http_.POST(const_cast<uint8_t*>(payload), len);
-  else if (strEq(method, "DELETE")) outCode = http_.sendRequest("DELETE");
-  else {
-    http_.end();
-    lastTransportFail_ = true;
-    return false;
+  // Proactively recycle idle keep-alive socket before Firebase/NAT drops it.
+  if (strEq(host, currentHost_) && lastTlsOkMs_ != 0 &&
+      static_cast<uint32_t>(millis() - lastTlsOkMs_) >= kMaxKeepAliveIdleMs) {
+    resetTlsSocket();
   }
-  const uint32_t elapsedMs = static_cast<uint32_t>(millis() - reqStartMs);
-  esp_task_wdt_reset();
 
-  if (outCode > 0) {
-    outResp = http_.getString();
-    http_.end();
-    tls_.stop();
-    if (outCode >= 200 && outCode < 300) {
-      netBackoffMs_ = 5000u;
-      nextNetAttemptMs_ = 0;
-      shared_->setLastCloudOkMonoMs(millis());
-      return true;
+  for (uint8_t attempt = 0; attempt < 2; ++attempt) {
+    const bool sameHost = strEq(host, currentHost_);
+    bool wasReused = sameHost && tls_.connected();
+
+    // Discard socket if unexpected unread bytes sit in buffer before sending.
+    if (wasReused && tls_.available() > 0) {
+      resetTlsSocket();
+      wasReused = false;
     }
-    Serial.printf("[CLOUD] %s %s HTTP %d (%lums)\n", method, currentHost_,
-                  outCode, static_cast<unsigned long>(elapsedMs));
-  } else {
-    lastTransportFail_ = true;
+
+    // Check heap separately from network failures.
+    const uint32_t minHeap =
+        wasReused ? kMinHeapForReusedTls : kMinHeapForNewTls;
+    const uint32_t freeHeap = ESP.getFreeHeap();
+    if (freeHeap < minHeap) {
+      lowHeapDeferrals_++;
+      lastHeapDeferred_ = true;
+      nextHeapAttemptMs_ = millis() + kHeapDeferDelayMs;
+      const uint32_t nowLog = millis();
+      if (lastLowHeapLogMs_ == 0 ||
+          static_cast<uint32_t>(nowLog - lastLowHeapLogMs_) >= 5000u) {
+        lastLowHeapLogMs_ = nowLog;
+        Serial.printf(
+            "[CLOUD] Low heap (%luB < %luB, min=%luB, maxAlloc=%luB), deferring TLS (#%lu; not a network failure)\n",
+            static_cast<unsigned long>(freeHeap),
+            static_cast<unsigned long>(minHeap),
+            static_cast<unsigned long>(ESP.getMinFreeHeap()),
+            static_cast<unsigned long>(ESP.getMaxAllocHeap()),
+            static_cast<unsigned long>(lowHeapDeferrals_));
+      }
+      return false;
+    }
+
+    if (!ensureHttpsHost(url)) {
+      lastTransportFail_ = true;
+      return false;
+    }
+
+    if (!http_.begin(tls_, url)) {
+      resetTlsSocket();
+      if (attempt == 0 && wasReused) {
+        deadSocketRetries_++;
+        Serial.printf("[CLOUD] Stale keep-alive begin failed on %s; retrying fresh\n",
+                      safePath);
+        continue;
+      }
+      lastTransportFail_ = true;
+      if (countAsNetFailure) recordNetFailure("HTTP begin");
+      return false;
+    }
+
+    if (contentType && contentType[0]) {
+      http_.addHeader("Content-Type", contentType);
+    }
+
+    const uint8_t* payload =
+        body ? reinterpret_cast<const uint8_t*>(body) : nullptr;
+    const size_t len = body ? strlen(body) : 0;
+
+    const uint32_t reqStartMs = millis();
+    if (strEq(method, "GET")) outCode = http_.GET();
+    else if (strEq(method, "PUT")) {
+      outCode = http_.PUT(const_cast<uint8_t*>(payload), len);
+    } else if (strEq(method, "POST")) {
+      outCode = http_.POST(const_cast<uint8_t*>(payload), len);
+    } else if (strEq(method, "DELETE")) {
+      outCode = http_.sendRequest("DELETE");
+    } else {
+      resetTlsSocket();
+      lastTransportFail_ = true;
+      return false;
+    }
+    lastReqMs_ = static_cast<uint32_t>(millis() - reqStartMs);
+    esp_task_wdt_reset();
+
+    if (outCode > 0) {
+      outResp = http_.getString();
+      if (outCode >= 200 && outCode < 300) {
+        // Keep TLS socket open for HTTP/1.1 keep-alive reuse.
+        http_.end();
+        if (wasReused) {
+          reuseHitCount_++;
+        } else {
+          tlsHandshakeCount_++;
+        }
+        if (tls_.connected()) {
+          lastTlsOkMs_ = millis();
+        } else {
+          currentHost_[0] = '\0';
+          lastTlsOkMs_ = 0;
+        }
+        if (lastReqMs_ >= 1500u) {
+          Serial.printf(
+              "[CLOUD] Slow %s %s HTTP %d (%lums, reused=%c, heap=%lu)\n",
+              method, safePath, outCode, static_cast<unsigned long>(lastReqMs_),
+              wasReused ? 'Y' : 'N',
+              static_cast<unsigned long>(ESP.getFreeHeap()));
+        }
+        recordNetSuccess();
+        return true;
+      }
+
+      // Non-2xx response: close socket cleanly so no stale state lingers.
+      resetTlsSocket();
+      handleHttpError(method, url, outCode, outResp, countAsNetFailure);
+      return false;
+    }
+
+    // outCode <= 0: transport error (or server closed reused keep-alive socket).
     char tlsErr[128] = "";
-    int tlsCode = tls_.lastError(tlsErr, sizeof(tlsErr));
-    http_.end();
-    tls_.stop();
+    const int tlsCode = tls_.lastError(tlsErr, sizeof(tlsErr));
+    resetTlsSocket();
+
+    if (attempt == 0 && shouldRetryDeadKeepAlive(method, wasReused, outCode)) {
+      deadSocketRetries_++;
+      Serial.printf(
+          "[CLOUD] Dead keep-alive socket on %s %s (code=%d tlsErr=%d); retrying fresh\n",
+          method, safePath, outCode, tlsCode);
+      esp_task_wdt_reset();
+      continue;
+    }
+
+    lastTransportFail_ = true;
     esp_task_wdt_reset();
     IPAddress resolved;
-    bool dnsOk = WiFi.hostByName(currentHost_, resolved) == 1;
+    const bool dnsOk = WiFi.hostByName(host, resolved) == 1;
     esp_task_wdt_reset();
     Serial.printf(
-        "[CLOUD] %s %s failed code=%d ms=%lu rssi=%d dns=%s(%s) tlsErr=%d(%s) ntp=%s heap=%lu\n",
-        method, currentHost_, outCode, static_cast<unsigned long>(elapsedMs),
-        WiFi.RSSI(), dnsOk ? "OK" : "FAIL",
+        "[CLOUD] %s %s %s failed code=%d ms=%lu reused=%c rssi=%d dns=%s(%s) tlsErr=%d(%s) ntp=%s heap=%lu min=%lu\n",
+        method, host, safePath, outCode, static_cast<unsigned long>(lastReqMs_),
+        wasReused ? 'Y' : 'N', WiFi.RSSI(), dnsOk ? "OK" : "FAIL",
         dnsOk ? resolved.toString().c_str() : "0.0.0.0", tlsCode,
         tlsErr[0] ? tlsErr : "none",
         (wifi_ && wifi_->ntpSynced()) ? "YES" : "NO",
-        static_cast<unsigned long>(ESP.getFreeHeap()));
-    currentHost_[0] = '\0';
+        static_cast<unsigned long>(ESP.getFreeHeap()),
+        static_cast<unsigned long>(ESP.getMinFreeHeap()));
+    if (countAsNetFailure) {
+      recordNetFailure("TLS transport");
+    }
+    return false;
   }
+
+  lastTransportFail_ = true;
   return false;
 }
 
@@ -322,11 +516,16 @@ bool CloudManager::signIn(const CloudCredentials& creds) {
   int code = -1;
   String resp;
   bool ok = httpRequest("POST", url.c_str(), "application/json", body.c_str(),
-                        code, resp);
+                        code, resp, /*countAsNetFailure=*/false);
   if (!ok) {
+    if (lastHeapDeferred_) {
+      setState(CloudState::CONNECTING);
+      return false;
+    }
     Serial.printf("[CLOUD] Auth failed HTTP %d\n", code);
     idToken_ = "";
     refreshToken_ = "";
+    tokenRefreshNeeded_ = false;
     setState(code == 400 || code == 401 || code == 403 ? CloudState::AUTH_FAILED
                                                        : CloudState::BACKOFF);
     return false;
@@ -345,7 +544,10 @@ bool CloudManager::signIn(const CloudCredentials& creds) {
   const uint32_t expS = respDoc["expiresIn"].as<String>().toInt();
   tokenExpiresMs_ = (expS > 60u ? expS : 3600u) * 1000u;
   tokenObtainedMs_ = millis();
-  backoffMs_ = 5000u;
+  lastAuthRefreshMs_ = tokenObtainedMs_;
+  tokenRefreshNeeded_ = false;
+  authBackoffMs_ = 5000u;
+  netRetry_.reset();
   Serial.println("[CLOUD] Authenticated with Firebase Identity Toolkit");
   return true;
 }
@@ -354,25 +556,33 @@ bool CloudManager::refreshIdToken(const CloudCredentials& creds) {
   if (refreshToken_.isEmpty()) return signIn(creds);
   String url = String("https://securetoken.googleapis.com/v1/token?key=") +
                creds.apiKey;
-  String body =
-      String("grant_type=refresh_token&refresh_token=") +
-      urlEncodeForm(refreshToken_);
+  String body = String("grant_type=refresh_token&refresh_token=") +
+                urlEncodeForm(refreshToken_);
   int code = -1;
   String resp;
   bool ok = httpRequest("POST", url.c_str(),
                         "application/x-www-form-urlencoded", body.c_str(), code,
-                        resp);
+                        resp, /*countAsNetFailure=*/false);
   if (!ok) {
-    Serial.printf("[CLOUD] Token refresh failed HTTP %d; re-authenticating\n",
+    if (lastHeapDeferred_) return false;
+    if (lastTransportFail_ || lastServerTransientFail_) {
+      Serial.printf("[CLOUD] Token refresh transient error HTTP %d; keeping token\n",
+                    code);
+      recordNetFailure("Token refresh");
+      return false;
+    }
+    Serial.printf("[CLOUD] Token refresh failed HTTP %d; clearing for sign-in\n",
                   code);
     idToken_ = "";
     refreshToken_ = "";
+    tokenRefreshNeeded_ = false;
     return false;
   }
   JsonDocument respDoc;
   if (deserializeJson(respDoc, resp) != DeserializationError::Ok ||
       respDoc["id_token"].isNull()) {
     idToken_ = "";
+    tokenRefreshNeeded_ = false;
     return false;
   }
   idToken_ = respDoc["id_token"].as<String>();
@@ -382,6 +592,8 @@ bool CloudManager::refreshIdToken(const CloudCredentials& creds) {
   const uint32_t expS = respDoc["expires_in"].as<String>().toInt();
   tokenExpiresMs_ = (expS > 60u ? expS : 3600u) * 1000u;
   tokenObtainedMs_ = millis();
+  lastAuthRefreshMs_ = tokenObtainedMs_;
+  tokenRefreshNeeded_ = false;
   Serial.println("[CLOUD] ID token refreshed");
   return true;
 }
@@ -389,9 +601,13 @@ bool CloudManager::refreshIdToken(const CloudCredentials& creds) {
 bool CloudManager::bootstrapAfterAuth(const CloudCredentials& creds) {
   static TelemetrySnapshot snap;
   shared_->readInto(snap);
+
   // 1. Heartbeat first to obtain server timestamp anchor if NTP unsynced.
-  if (!publishHeartbeat(creds, snap, true) && lastTransportFail_) {
-    return false;
+  if (!publishHeartbeat(creds, snap, true)) {
+    if (lastTransportFail_ || lastHeapDeferred_ || lastServerTransientFail_ ||
+        tokenRefreshNeeded_) {
+      return false;
+    }
   }
 
   // 2. Write meta identity node.
@@ -415,26 +631,42 @@ bool CloudManager::bootstrapAfterAuth(const CloudCredentials& creds) {
   String resp;
   if (!httpRequest("PUT", (base + "/meta.json?auth=" + idToken_).c_str(),
                    "application/json", metaBody.c_str(), code, resp)) {
-    if (code == 401) idToken_ = "";
     return false;
   }
 
   // 3. Delete stale commands/ and acknowledgements/ on first auth after boot.
   int cmdDelCode = -1;
   int ackDelCode = -1;
-  httpRequest("DELETE", (base + "/commands.json?auth=" + idToken_).c_str(),
-              nullptr, nullptr, cmdDelCode, resp);
-  if (!lastTransportFail_) {
-    httpRequest("DELETE",
-                (base + "/acknowledgements.json?auth=" + idToken_).c_str(),
-                nullptr, nullptr, ackDelCode, resp);
+  if (!staleCommandsCleared_) {
+    const bool delCmdOk =
+        httpRequest("DELETE", (base + "/commands.json?auth=" + idToken_).c_str(),
+                    nullptr, nullptr, cmdDelCode, resp);
+    if (!delCmdOk && (lastTransportFail_ || lastHeapDeferred_ ||
+                      lastServerTransientFail_ || tokenRefreshNeeded_)) {
+      return false;
+    }
+    if (delCmdOk || lastPermDenied_) {
+      staleCommandsCleared_ = true;
+    }
   }
-  Serial.printf("[CLOUD] Bootstrap complete (meta written, cmdDel=%d ackDel=%d)\n",
-                cmdDelCode, ackDelCode);
+  httpRequest("DELETE",
+              (base + "/acknowledgements.json?auth=" + idToken_).c_str(),
+              nullptr, nullptr, ackDelCode, resp);
+  if (lastTransportFail_ || lastHeapDeferred_ || lastServerTransientFail_ ||
+      tokenRefreshNeeded_) {
+    return false;
+  }
+
+  Serial.printf(
+      "[CLOUD] Bootstrap complete (meta written, cmdDel=%d ackDel=%d heap=%lu)\n",
+      cmdDelCode, ackDelCode, static_cast<unsigned long>(ESP.getFreeHeap()));
 
   inFlightCount_ = 0;
   ackRingHead_ = 0;
   ackRingCount_ = 0;
+  telemetryPublishSeq_ = 0;
+  historySlotSeq_ = 0;
+  historyPending_ = false;
   shared_->markAllCloudNodesDirty();
   bootstrapped_ = true;
   return true;
@@ -465,13 +697,17 @@ void CloudManager::removeInFlight(const char* cmdId) {
   }
 }
 
-bool CloudManager::pollCommands(const CloudCredentials& creds) {
+bool CloudManager::pollCommands(const CloudCredentials& creds,
+                                uint8_t& outEnqueued) {
+  outEnqueued = 0;
   String url = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
                "/commands.json?auth=" + idToken_;
   int code = -1;
   String resp;
   if (!httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp)) {
-    if (code == 401) idToken_ = "";
+    if (lastPermDenied_) {
+      permDeniedPollUntilMs_ = millis() + kPermDeniedPollCooldownMs;
+    }
     return false;
   }
   if (resp.isEmpty() || resp == "null") return true;
@@ -500,42 +736,41 @@ bool CloudManager::pollCommands(const CloudCredentials& creds) {
     }
     if (cmdProc_->enqueueCloud(cmd)) {
       addInFlight(key);
+      outEnqueued++;
     }
   }
   return true;
 }
 
-void CloudManager::recordAckIdAndPrune(const CloudCredentials& creds,
-                                       const char* cmdId) {
+void CloudManager::recordAckId(const char* cmdId) {
+  copyStr(ackRing_[ackRingHead_], 32, cmdId);
+  ackRingHead_ = static_cast<uint8_t>((ackRingHead_ + 1) % 32);
   if (ackRingCount_ < 32) {
-    copyStr(ackRing_[ackRingHead_], 32, cmdId);
-    ackRingHead_ = static_cast<uint8_t>((ackRingHead_ + 1) % 32);
     ackRingCount_++;
-  } else {
-    copyStr(ackRing_[ackRingHead_], 32, cmdId);
-    ackRingHead_ = static_cast<uint8_t>((ackRingHead_ + 1) % 32);
-  }
-
-  // Keep only the last ACK_KEEP_COUNT (20) acknowledgements in RTDB.
-  while (ackRingCount_ > ACK_KEEP_COUNT) {
-    const uint8_t oldestIdx =
-        static_cast<uint8_t>((ackRingHead_ + 32 - ackRingCount_) % 32);
-    char oldId[32];
-    copyStr(oldId, sizeof(oldId), ackRing_[oldestIdx]);
-    ackRingCount_--;
-    if (oldId[0]) {
-      String delUrl = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
-                      "/acknowledgements/" + oldId + ".json?auth=" + idToken_;
-      int code = -1;
-      String resp;
-      httpRequest("DELETE", delUrl.c_str(), nullptr, nullptr, code, resp);
-    }
   }
 }
 
-bool CloudManager::processAcks(const CloudCredentials& creds) {
+bool CloudManager::pruneOneAck(const CloudCredentials& creds) {
+  if (ackRingCount_ <= ACK_KEEP_COUNT) return false;
+  const uint8_t oldestIdx =
+      static_cast<uint8_t>((ackRingHead_ + 32 - ackRingCount_) % 32);
+  char oldId[32];
+  copyStr(oldId, sizeof(oldId), ackRing_[oldestIdx]);
+  ackRingCount_--;
+  if (!oldId[0]) return false;
+
+  String delUrl = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
+                  "/acknowledgements/" + oldId + ".json?auth=" + idToken_;
+  int code = -1;
+  String resp;
+  httpRequest("DELETE", delUrl.c_str(), nullptr, nullptr, code, resp);
+  return true;
+}
+
+bool CloudManager::processAcks(const CloudCredentials& creds, uint8_t maxAcks,
+                               uint8_t& outProcessed) {
   bool anyErr = false;
-  uint8_t processed = 0;
+  outProcessed = 0;
   String base = String(creds.databaseUrl) + "/devices/" + creds.deviceId;
 
   auto uploadAck = [&](const CommandAck& ack) -> bool {
@@ -552,7 +787,7 @@ bool CloudManager::processAcks(const CloudCredentials& creds) {
         httpRequest("PUT", ackUrl.c_str(), "application/json", body.c_str(),
                     code, resp);
     if (ackOk) {
-      recordAckIdAndPrune(creds, ack.commandId);
+      recordAckId(ack.commandId);
       if (!ack.mirrorToCloud) {
         String cmdUrl =
             base + "/commands/" + ack.commandId + ".json?auth=" + idToken_;
@@ -562,11 +797,12 @@ bool CloudManager::processAcks(const CloudCredentials& creds) {
       return true;
     }
 
-    if (code == 401) idToken_ = "";
-    // Permanent 4xx rejection (except 401/408/429): delete cloud command so it
-    // does not wedge the queue; transient failures stay queued for retry.
-    const bool permanent4xx =
-        code >= 400 && code < 500 && code != 401 && code != 408 && code != 429;
+    // Do NOT delete/drop on auth expiration, heap defer, or transport/5xx errors.
+    const bool transient = lastTransportFail_ || lastHeapDeferred_ ||
+                           lastServerTransientFail_ || tokenRefreshNeeded_;
+    const bool permanent4xx = !transient && !lastPermDenied_ &&
+                              code >= 400 && code < 500 && code != 401 &&
+                              code != 403 && code != 408 && code != 429;
     if (permanent4xx && !ack.mirrorToCloud) {
       String cmdUrl =
           base + "/commands/" + ack.commandId + ".json?auth=" + idToken_;
@@ -579,39 +815,42 @@ bool CloudManager::processAcks(const CloudCredentials& creds) {
   };
 
   // First retry previously failed ack uploads (up to 4 attempts each).
-  for (size_t i = 0; i < 6 && processed < 6; ++i) {
+  for (size_t i = 0; i < 6 && outProcessed < maxAcks; ++i) {
     if (!retryAcks_[i].used) continue;
-    ++processed;
+    ++outProcessed;
     if (uploadAck(retryAcks_[i].ack)) {
       retryAcks_[i] = PendingAckRetry{};
     } else {
-      retryAcks_[i].attempts++;
+      if (!lastHeapDeferred_ && !tokenRefreshNeeded_) {
+        retryAcks_[i].attempts++;
+      }
       if (retryAcks_[i].attempts >= 4) {
         if (!retryAcks_[i].ack.mirrorToCloud) {
           removeInFlight(retryAcks_[i].ack.commandId);
         }
         retryAcks_[i] = PendingAckRetry{};
       }
-      if (lastTransportFail_) {
+      if (lastTransportFail_ || lastHeapDeferred_ || tokenRefreshNeeded_) {
         return false;
       }
     }
   }
 
   CommandAck ack;
-  while (processed < 6 && !lastTransportFail_ &&
+  while (outProcessed < maxAcks && !lastTransportFail_ && !lastHeapDeferred_ &&
+         !tokenRefreshNeeded_ &&
          (cmdProc_->popCloudAck(ack) || shared_->popAckMirror(ack))) {
-    ++processed;
+    ++outProcessed;
     if (!uploadAck(ack)) {
       for (size_t i = 0; i < 6; ++i) {
         if (!retryAcks_[i].used) {
           retryAcks_[i].used = true;
-          retryAcks_[i].attempts = 1;
+          retryAcks_[i].attempts = lastHeapDeferred_ ? 0 : 1;
           retryAcks_[i].ack = ack;
           break;
         }
       }
-      if (lastTransportFail_) {
+      if (lastTransportFail_ || lastHeapDeferred_ || tokenRefreshNeeded_) {
         return false;
       }
     }
@@ -619,131 +858,236 @@ bool CloudManager::processAcks(const CloudCredentials& creds) {
   return !anyErr;
 }
 
-bool CloudManager::pushDirtyNodes(const CloudCredentials& creds,
-                                  const TelemetrySnapshot& snap) {
+bool CloudManager::pushUrgentDirtyNodes(const CloudCredentials& creds,
+                                        const TelemetrySnapshot& snap,
+                                        bool& outDidWork) {
+  outDidWork = false;
   CloudDirtyFlags df = shared_->consumeDirtyFlags();
+
+  // Put back non-urgent flags immediately; only send reportedState & emergency here.
+  if (df.settings) shared_->markSettingsDirty();
+  if (df.display) shared_->markDisplayDirty();
+  for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
+    if (df.alerts[i]) shared_->markAlertDirty(static_cast<AlertType>(i));
+  }
+
+  if (!df.reported && !df.emergency) return true;
+
+  if (permDeniedDirtyUntilMs_ != 0 &&
+      static_cast<int32_t>(millis() - permDeniedDirtyUntilMs_) < 0) {
+    if (df.reported) shared_->markReportedDirty();
+    if (df.emergency) shared_->markEmergencyDirty();
+    return true;
+  }
+
   String base = String(creds.databaseUrl) + "/devices/" + creds.deviceId;
   int code = -1;
   String resp;
   bool ok = true;
-  bool aborted = false;
 
-  auto sendPut = [&](const char* path, JsonDocument& doc) -> bool {
+  auto sendUrgent = [&](const char* path, JsonDocument& doc) -> bool {
+    outDidWork = true;
     String body;
     serializeJson(doc, body);
     if (!httpRequest("PUT", (base + path + "?auth=" + idToken_).c_str(),
                      "application/json", body.c_str(), code, resp)) {
-      if (code == 401) idToken_ = "";
-      if (lastTransportFail_) aborted = true;
+      if (lastPermDenied_) {
+        permDeniedDirtyUntilMs_ = millis() + kPermDeniedDirtyCooldownMs;
+      }
       ok = false;
       return false;
     }
     return true;
   };
 
-  if (df.reported) {
-    if (aborted) {
-      shared_->markReportedDirty();
-    } else {
-      JsonDocument doc;
-      writeReportedJson(snap.reported, doc.to<JsonObject>());
-      if (!sendPut("/reportedState.json", doc)) shared_->markReportedDirty();
-    }
-  }
-  if (df.settings) {
-    if (aborted) {
-      shared_->markSettingsDirty();
-    } else {
-      JsonDocument doc;
-      writeSettingsJson(snap.settings, doc.to<JsonObject>());
-      if (!sendPut("/settings.json", doc)) shared_->markSettingsDirty();
-    }
-  }
-  if (df.display) {
-    if (aborted) {
-      shared_->markDisplayDirty();
-    } else {
-      JsonDocument doc;
-      writeDisplayJson(snap.display, doc.to<JsonObject>());
-      if (!sendPut("/display.json", doc)) shared_->markDisplayDirty();
-    }
-  }
   if (df.emergency) {
-    if (aborted) {
+    JsonDocument doc;
+    writeEmergencyJson(snap.emergency, doc.to<JsonObject>());
+    if (!sendUrgent("/emergency.json", doc)) {
       shared_->markEmergencyDirty();
-    } else {
-      JsonDocument doc;
-      writeEmergencyJson(snap.emergency, doc.to<JsonObject>());
-      if (!sendPut("/emergency.json", doc)) shared_->markEmergencyDirty();
+      if (df.reported) shared_->markReportedDirty();
+      return false;
     }
   }
+  if (df.reported) {
+    JsonDocument doc;
+    writeReportedJson(snap.reported, doc.to<JsonObject>());
+    if (!sendUrgent("/reportedState.json", doc)) {
+      shared_->markReportedDirty();
+      return false;
+    }
+  }
+  return ok;
+}
+
+bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
+                                              const TelemetrySnapshot& snap,
+                                              bool& outDidWork) {
+  outDidWork = false;
+  if (permDeniedDirtyUntilMs_ != 0 &&
+      static_cast<int32_t>(millis() - permDeniedDirtyUntilMs_) < 0) {
+    return true;
+  }
+
+  CloudDirtyFlags df = shared_->consumeDirtyFlags();
+  // Always keep urgent flags intact for pushUrgentDirtyNodes.
+  if (df.reported) shared_->markReportedDirty();
+  if (df.emergency) shared_->markEmergencyDirty();
+
+  String base = String(creds.databaseUrl) + "/devices/" + creds.deviceId;
+  int code = -1;
+  String resp;
+
+  auto restoreRemaining = [&](bool keepSettings, bool keepDisplay,
+                              size_t skipAlertIdx) {
+    if (keepSettings && df.settings) shared_->markSettingsDirty();
+    if (keepDisplay && df.display) shared_->markDisplayDirty();
+    for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
+      if (i != skipAlertIdx && df.alerts[i]) {
+        shared_->markAlertDirty(static_cast<AlertType>(i));
+      }
+    }
+  };
+
+  auto sendBg = [&](const char* path, JsonDocument& doc) -> bool {
+    outDidWork = true;
+    String body;
+    serializeJson(doc, body);
+    if (!httpRequest("PUT", (base + path + "?auth=" + idToken_).c_str(),
+                     "application/json", body.c_str(), code, resp)) {
+      if (lastPermDenied_) {
+        permDeniedDirtyUntilMs_ = millis() + kPermDeniedDirtyCooldownMs;
+      }
+      return false;
+    }
+    return true;
+  };
+
+  if (df.settings) {
+    restoreRemaining(false, true, static_cast<size_t>(AlertType::COUNT));
+    JsonDocument doc;
+    writeSettingsJson(snap.settings, doc.to<JsonObject>());
+    if (!sendBg("/settings.json", doc)) {
+      shared_->markSettingsDirty();
+      return false;
+    }
+    return true;
+  }
+
+  if (df.display) {
+    restoreRemaining(false, false, static_cast<size_t>(AlertType::COUNT));
+    JsonDocument doc;
+    writeDisplayJson(snap.display, doc.to<JsonObject>());
+    if (!sendBg("/display.json", doc)) {
+      shared_->markDisplayDirty();
+      return false;
+    }
+    return true;
+  }
+
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
     if (!df.alerts[i]) continue;
-    if (aborted) {
-      shared_->markAlertDirty(static_cast<AlertType>(i));
-      continue;
-    }
+    restoreRemaining(false, false, i);
     JsonDocument doc;
     writeAlertJson(snap.alerts[i], doc.to<JsonObject>());
     char path[64];
     snprintf(path, sizeof(path), "/alerts/active/%s.json",
              toString(static_cast<AlertType>(i)));
-    if (!sendPut(path, doc)) {
+    if (!sendBg(path, doc)) {
       shared_->markAlertDirty(static_cast<AlertType>(i));
+      return false;
     }
+    return true;
   }
 
   AlertLogEvent ev;
-  uint8_t logsSent = 0;
-  while (!aborted && logsSent < 4 && shared_->popAlertLogEvent(ev)) {
-    ++logsSent;
+  if (shared_->popAlertLogEvent(ev)) {
     JsonDocument doc;
     writeAlertJson(ev.record, doc.to<JsonObject>());
     char path[48];
     snprintf(path, sizeof(path), "/alerts/log/a%02lu.json",
              static_cast<unsigned long>(ev.slotIndex % ALERT_LOG_SIZE));
-    sendPut(path, doc);
+    sendBg(path, doc);
+    return !lastTransportFail_ && !lastHeapDeferred_ && !lastPermDenied_;
   }
-  return ok;
+
+  return true;
 }
 
-bool CloudManager::publishTelemetry(const CloudCredentials& creds,
-                                    const TelemetrySnapshot& snap) {
+bool CloudManager::publishTelemetryLatest(const CloudCredentials& creds,
+                                          const TelemetrySnapshot& snap) {
+  const uint32_t nextSeq = telemetryPublishSeq_ + 1u;
   JsonDocument doc;
-  writeTelemetryJson(snap, doc.to<JsonObject>());
+  writeTelemetryJson(snap, nextSeq, doc.to<JsonObject>());
   String body;
   serializeJson(doc, body);
 
-  String base = String(creds.databaseUrl) + "/devices/" + creds.deviceId;
+  String url = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
+               "/telemetry/latest.json?auth=" + idToken_;
   int code = -1;
   String resp;
-  if (!httpRequest("PUT",
-                   (base + "/telemetry/latest.json?auth=" + idToken_).c_str(),
-                   "application/json", body.c_str(), code, resp)) {
-    if (code == 401) idToken_ = "";
+  if (!httpRequest("PUT", url.c_str(), "application/json", body.c_str(), code,
+                   resp)) {
     return false;
   }
-  static uint32_t lastOkLogMs = 0;
-  if (static_cast<uint32_t>(millis() - lastOkLogMs) >= 15000u) {
-    lastOkLogMs = millis();
-    Serial.printf("[CLOUD] Telemetry OK seq=%lu heap=%lu\n",
-                  static_cast<unsigned long>(snap.seq),
-                  static_cast<unsigned long>(ESP.getFreeHeap()));
+
+  telemetryPublishSeq_ = nextSeq;
+  if (shouldWriteTelemetryHistory(telemetryPublishSeq_, kTelemetryHistoryEveryN)) {
+    historyPending_ = true;
+    pendingHistoryPublishSeq_ = telemetryPublishSeq_;
   }
+
+  const uint32_t nowLog = millis();
+  if (lastOkSummaryLogMs_ == 0 ||
+      static_cast<uint32_t>(nowLog - lastOkSummaryLogMs_) >= 30000u) {
+    lastOkSummaryLogMs_ = nowLog;
+    Serial.printf(
+        "[CLOUD] OK seq=%lu hb=%lu req=%lums heap=%lu min=%lu maxAlloc=%lu reuse=%lu hs=%lu deadRetry=%lu heapDefer=%lu fail=%u\n",
+        static_cast<unsigned long>(telemetryPublishSeq_),
+        static_cast<unsigned long>(hbSeq_),
+        static_cast<unsigned long>(lastReqMs_),
+        static_cast<unsigned long>(ESP.getFreeHeap()),
+        static_cast<unsigned long>(ESP.getMinFreeHeap()),
+        static_cast<unsigned long>(ESP.getMaxAllocHeap()),
+        static_cast<unsigned long>(reuseHitCount_),
+        static_cast<unsigned long>(tlsHandshakeCount_),
+        static_cast<unsigned long>(deadSocketRetries_),
+        static_cast<unsigned long>(lowHeapDeferrals_),
+        netRetry_.consecutiveFailures);
+  }
+  return true;
+}
+
+bool CloudManager::publishTelemetryHistory(const CloudCredentials& creds,
+                                           const TelemetrySnapshot& snap) {
+  if (!historyPending_) return true;
+  JsonDocument doc;
+  writeTelemetryJson(snap, pendingHistoryPublishSeq_, doc.to<JsonObject>());
+  String body;
+  serializeJson(doc, body);
 
   char slotPath[64];
   snprintf(slotPath, sizeof(slotPath), "/telemetry/history/s%03lu.json",
-           static_cast<unsigned long>(snap.seq % TELEMETRY_HISTORY_SIZE));
-  httpRequest("PUT", (base + slotPath + "?auth=" + idToken_).c_str(),
-              "application/json", body.c_str(), code, resp);
+           static_cast<unsigned long>(historySlotSeq_ % TELEMETRY_HISTORY_SIZE));
+  String url = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
+               slotPath + "?auth=" + idToken_;
+  int code = -1;
+  String resp;
+  if (!httpRequest("PUT", url.c_str(), "application/json", body.c_str(), code,
+                   resp)) {
+    return false;
+  }
+  historySlotSeq_++;
+  historyPending_ = false;
   return true;
 }
 
 bool CloudManager::publishHeartbeat(const CloudCredentials& creds,
                                     const TelemetrySnapshot& snap,
                                     bool calibrateBootTime) {
+  const uint32_t nextHb = hbSeq_ + 1u;
   JsonDocument doc;
-  doc["seq"] = ++hbSeq_;
+  doc["seq"] = nextHb;
   doc["uptimeMs"] = snap.uptimeMs;
   doc["ts"] = snap.ts;
   JsonObject sv = doc["serverTs"].to<JsonObject>();
@@ -761,10 +1105,10 @@ bool CloudManager::publishHeartbeat(const CloudCredentials& creds,
   String resp;
   if (!httpRequest("PUT", url.c_str(), "application/json", body.c_str(), code,
                    resp)) {
-    if (code == 401) idToken_ = "";
     return false;
   }
 
+  hbSeq_ = nextHb;
   if (calibrateBootTime && !resp.isEmpty()) {
     JsonDocument rdoc;
     if (deserializeJson(rdoc, resp) == DeserializationError::Ok &&
@@ -781,7 +1125,8 @@ bool CloudManager::publishHeartbeat(const CloudCredentials& creds,
 
 void CloudManager::taskLoop() {
   esp_task_wdt_add(nullptr);
-  Serial.printf("[CLOUD] Task started on core %d\n", xPortGetCoreID());
+  Serial.printf("[CLOUD] Task started on core %d (keep-alive enabled)\n",
+                xPortGetCoreID());
 
   for (;;) {
     esp_task_wdt_reset();
@@ -791,9 +1136,7 @@ void CloudManager::taskLoop() {
     if (settings.connectionMode == ConnectionMode::LOCAL ||
         !cfg_->hasCloudConfig()) {
       if (state_ != CloudState::DISCONNECTED) {
-        http_.end();
-        tls_.stop();
-        currentHost_[0] = '\0';
+        resetTlsSocket();
         setState(CloudState::DISCONNECTED);
       }
       vTaskDelay(pdMS_TO_TICKS(500));
@@ -803,11 +1146,10 @@ void CloudManager::taskLoop() {
     if (WiFi.status() != WL_CONNECTED) {
       ntpWaitStartMs_ = millis();
       nextNetAttemptMs_ = 0;
-      netBackoffMs_ = 5000u;
+      nextHeapAttemptMs_ = 0;
+      netRetry_.reset();
       if (state_ != CloudState::CONNECTING) {
-        http_.end();
-        tls_.stop();
-        currentHost_[0] = '\0';
+        resetTlsSocket();
         setState(CloudState::CONNECTING);
       }
       vTaskDelay(pdMS_TO_TICKS(500));
@@ -818,7 +1160,7 @@ void CloudManager::taskLoop() {
 
     // Wait briefly for NTP time sync so TLS certificate validity checks pass
     // (fallback after 20 s in case UDP port 123 is blocked on a hotspot).
-    uint32_t nowNtpMs = millis();
+    const uint32_t nowNtpMs = millis();
     if (idToken_.isEmpty() && !wifi_->ntpSynced() &&
         static_cast<uint32_t>(nowNtpMs - ntpWaitStartMs_) < 20000u) {
       static uint32_t lastNtpLogMs = 0;
@@ -830,59 +1172,71 @@ void CloudManager::taskLoop() {
       continue;
     }
 
+    // Heap deferral pause (separate from network backoff/state).
+    if (nextHeapAttemptMs_ != 0 &&
+        static_cast<int32_t>(millis() - nextHeapAttemptMs_) < 0) {
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+    nextHeapAttemptMs_ = 0;
+
+    // Network jittered retry pause.
     if (nextNetAttemptMs_ != 0 &&
         static_cast<int32_t>(millis() - nextNetAttemptMs_) < 0) {
-      vTaskDelay(pdMS_TO_TICKS(250));
+      vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
 
-    auto scheduleNetBackoff = [&]() {
-      setState(CloudState::BACKOFF);
-      nextNetAttemptMs_ = millis() + netBackoffMs_;
-      netBackoffMs_ = netBackoffMs_ < 30000u ? netBackoffMs_ * 2u : 30000u;
-      if (netBackoffMs_ > 30000u) netBackoffMs_ = 30000u;
-    };
-
     CloudCredentials creds = cfg_->cloud();
 
-    // Authenticate or refresh token 5 min before expiry
+    // Authenticate or refresh token (proactively 5 min before expiry, or on TOKEN_EXPIRED).
     if (idToken_.isEmpty()) {
       if (static_cast<int32_t>(nowMs - nextAuthAttemptMs_) < 0) {
-        vTaskDelay(pdMS_TO_TICKS(250));
+        vTaskDelay(pdMS_TO_TICKS(200));
         continue;
       }
       if (!signIn(creds)) {
-        nextAuthAttemptMs_ = millis() + backoffMs_;
-        backoffMs_ = backoffMs_ < 120000u ? backoffMs_ * 2u : 120000u;
-        if (backoffMs_ > 120000u) backoffMs_ = 120000u;
-        vTaskDelay(pdMS_TO_TICKS(250));
+        if (!lastHeapDeferred_) {
+          nextAuthAttemptMs_ = millis() + authBackoffMs_;
+          authBackoffMs_ =
+              authBackoffMs_ < 60000u ? authBackoffMs_ * 2u : 60000u;
+          if (authBackoffMs_ > 60000u) authBackoffMs_ = 60000u;
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
         continue;
       }
-    } else if (tokenExpiresMs_ > kTokenRefreshMarginMs &&
-               static_cast<uint32_t>(nowMs - tokenObtainedMs_) >=
-                   (tokenExpiresMs_ - kTokenRefreshMarginMs)) {
+    } else if (tokenRefreshNeeded_ ||
+               (tokenExpiresMs_ > kTokenRefreshMarginMs &&
+                static_cast<uint32_t>(nowMs - tokenObtainedMs_) >=
+                    (tokenExpiresMs_ - kTokenRefreshMarginMs))) {
       if (!refreshIdToken(creds)) {
-        setState(CloudState::BACKOFF);
-        nextAuthAttemptMs_ = millis() + 5000u;
-        vTaskDelay(pdMS_TO_TICKS(250));
+        if (!lastHeapDeferred_ && !lastTransportFail_ &&
+            !lastServerTransientFail_) {
+          nextAuthAttemptMs_ = millis() + 2000u;
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
         continue;
       }
     }
 
     if (!bootstrapped_) {
       if (!bootstrapAfterAuth(creds)) {
-        setState(CloudState::BACKOFF);
-        nextAuthAttemptMs_ = millis() + 5000u;
-        vTaskDelay(pdMS_TO_TICKS(500));
+        if (!lastHeapDeferred_ && !lastTransportFail_ &&
+            !lastServerTransientFail_) {
+          nextAuthAttemptMs_ = millis() + 3000u;
+        }
+        vTaskDelay(pdMS_TO_TICKS(250));
         continue;
       }
       setState(CloudState::ONLINE);
-      lastPollMs_ = millis() - settings.commandPollMs;
-      lastTelemetryMs_ = millis() - settings.telemetryIntervalMs;
-      lastHeartbeatMs_ = millis();
+      const uint32_t tNow = millis();
+      lastPollMs_ = tNow - static_cast<uint32_t>(settings.commandPollMs);
+      lastTelemetryMs_ =
+          tNow - static_cast<uint32_t>(settings.telemetryIntervalMs);
+      lastHeartbeatMs_ = tNow;
     }
 
-    // Update meta.bootAt once if NTP synced after bootstrap
+    // One-time update of meta.bootAt if NTP synced after initial bootstrap.
     if (!metaBootAtSynced_ && wifi_->ntpSynced()) {
       JsonDocument metaDoc;
       metaDoc["deviceId"] = creds.deviceId;
@@ -901,77 +1255,95 @@ void CloudManager::taskLoop() {
       if (httpRequest("PUT", metaUrl.c_str(), "application/json",
                       metaBody.c_str(), code, resp)) {
         metaBootAtSynced_ = true;
+      } else if (lastPermDenied_) {
+        metaBootAtSynced_ = true;  // Do not loop on denied meta write.
       }
-    }
-
-    // 1. Drain ACKs immediately
-    processAcks(creds);
-    if (lastTransportFail_) {
-      scheduleNetBackoff();
-      vTaskDelay(pdMS_TO_TICKS(250));
       continue;
     }
-    esp_task_wdt_reset();
 
-    // 2. Poll commands
-    if (static_cast<uint32_t>(millis() - lastPollMs_) >=
-        static_cast<uint32_t>(settings.commandPollMs)) {
+    // ---------------- Priority-scheduled RTDB loop ----------------
+    // Priority 1: Drain up to 2 pending ACKs immediately (no blocking prune).
+    uint8_t acksSent = 0;
+    processAcks(creds, 2, acksSent);
+    if (acksSent > 0 || lastTransportFail_ || lastHeapDeferred_ ||
+        tokenRefreshNeeded_) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    // Priority 2: Poll commands promptly on schedule.
+    const bool pollAllowed =
+        permDeniedPollUntilMs_ == 0 ||
+        static_cast<int32_t>(millis() - permDeniedPollUntilMs_) >= 0;
+    if (pollAllowed &&
+        static_cast<uint32_t>(millis() - lastPollMs_) >=
+            static_cast<uint32_t>(settings.commandPollMs)) {
       lastPollMs_ = millis();
-      if (!pollCommands(creds)) {
-        if (lastTransportFail_) {
-          scheduleNetBackoff();
-          vTaskDelay(pdMS_TO_TICKS(250));
-          continue;
-        }
-        setState(CloudState::BACKOFF);
-      } else if (state_ != CloudState::ONLINE) {
-        setState(CloudState::ONLINE);
+      uint8_t enqueued = 0;
+      pollCommands(creds, enqueued);
+      if (enqueued > 0) {
+        // Yield briefly so core 1 executes the command and queues its ACK,
+        // then Priority 1 sends the ACK immediately on the next turn.
+        vTaskDelay(pdMS_TO_TICKS(25));
+        continue;
       }
-    }
-    esp_task_wdt_reset();
-
-    // 3. Push dirty state/settings/display/emergency/alerts
-    static TelemetrySnapshot snap;
-    shared_->readInto(snap);
-    pushDirtyNodes(creds, snap);
-    if (lastTransportFail_) {
-      scheduleNetBackoff();
-      vTaskDelay(pdMS_TO_TICKS(250));
-      continue;
-    }
-
-    // 4. Publish telemetry + history ring
-    if (static_cast<uint32_t>(millis() - lastTelemetryMs_) >=
-        static_cast<uint32_t>(settings.telemetryIntervalMs)) {
-      lastTelemetryMs_ = millis();
-      shared_->readInto(snap);
-      if (publishTelemetry(creds, snap)) {
-        if (state_ != CloudState::ONLINE) setState(CloudState::ONLINE);
-      } else {
-        if (lastTransportFail_) {
-          scheduleNetBackoff();
-          vTaskDelay(pdMS_TO_TICKS(250));
-          continue;
-        }
-        setState(CloudState::BACKOFF);
-      }
-    }
-    esp_task_wdt_reset();
-
-    // 5. Publish heartbeat every 2x telemetryIntervalMs
-    if (static_cast<uint32_t>(millis() - lastHeartbeatMs_) >=
-        static_cast<uint32_t>(settings.telemetryIntervalMs) * 2u) {
-      lastHeartbeatMs_ = millis();
-      shared_->readInto(snap);
-      publishHeartbeat(creds, snap, !shared_->bootServerEpochMs());
-      if (lastTransportFail_) {
-        scheduleNetBackoff();
-        vTaskDelay(pdMS_TO_TICKS(250));
+      if (lastTransportFail_ || lastHeapDeferred_ || tokenRefreshNeeded_) {
+        vTaskDelay(pdMS_TO_TICKS(10));
         continue;
       }
     }
 
-    vTaskDelay(pdMS_TO_TICKS(50));
+    static TelemetrySnapshot snap;
+    shared_->readInto(snap);
+
+    // Priority 3a: Urgent state updates (emergency latch & reportedState).
+    bool urgentWork = false;
+    pushUrgentDirtyNodes(creds, snap, urgentWork);
+    if (urgentWork) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    // Priority 4: Heartbeat (every 2x telemetryIntervalMs, e.g. 6s).
+    if (static_cast<uint32_t>(millis() - lastHeartbeatMs_) >=
+        static_cast<uint32_t>(settings.telemetryIntervalMs) * 2u) {
+      lastHeartbeatMs_ = millis();
+      publishHeartbeat(creds, snap, !shared_->bootServerEpochMs());
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    // Priority 5: Telemetry latest (every telemetryIntervalMs, e.g. 3s).
+    if (static_cast<uint32_t>(millis() - lastTelemetryMs_) >=
+        static_cast<uint32_t>(settings.telemetryIntervalMs)) {
+      lastTelemetryMs_ = millis();
+      publishTelemetryLatest(creds, snap);
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    // Priority 3b: At most ONE background dirty node (settings/display/alert/log).
+    bool bgWork = false;
+    pushOneBackgroundDirtyNode(creds, snap, bgWork);
+    if (bgWork) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    // Priority 6: Telemetry history (every 5th publish -> ~15s, sequential slots).
+    if (historyPending_) {
+      publishTelemetryHistory(creds, snap);
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    // Priority 7: Prune at most ONE old ACK from RTDB ring when otherwise idle.
+    if (pruneOneAck(creds)) {
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(25));
   }
 }
 
