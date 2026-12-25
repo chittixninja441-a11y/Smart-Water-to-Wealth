@@ -42,7 +42,7 @@ See [Documentation/FINAL_TEST_REPORT.md](Documentation/FINAL_TEST_REPORT.md), [D
 
 ## 5. Phase 2 Deployment Preparation (2026-12-23)
 - **Verified live unauth RTDB write-deny:** `PUT /roles/probe.json` & `PUT /devices/.../commands/...` → **HTTP 401**.
-- **APK signing audited:** currently **`CN=Android Debug`** (`c6e7a5c3...`); permanent keystore helper created at `Flutter_App/scripts/setup_release_signing.ps1` (targets `E:\AKKI-Release-Keys\`, which exists with 1 entry, uninspected).
+- **Permanent Android release signing completed (2026-12-24):** Keystore at `E:\AKKI-Release-Keys\smart-waste-to-wealth-release.jks` (alias `w2w-release`) + gitignored `Flutter_App/android/key.properties`. Signed APK rebuilt (`56,318,287` B, SHA-256 `9485c59d68093447ddbce1af9d75b63534f53a8536d129f600528f9639be8f71`, signer `CN=Code with Akki`, cert SHA-256 `ef74bd8cb3195ee0f683d6afe8f0695a51418cf387f01d98cca9be1ea778aabb`).
 - **Live auth verifier created:** `Firebase/scripts/verify_live_auth.ps1` (SecureString prompts, zero passwords stored/printed).
 - **GitHub release staged locally (NOT published):** `Releases/RELEASE_NOTES_v4.0.0.md` + `Releases/release_manifest_v4.0.0.json`; workspace `.git` not initialized yet; GitHub API returned `HTTP 404` for `chittixninja441-a11y/Smart-Water-to-Wealth`.
 - **Guides added:** `Documentation/ESP32_CONFIG_AND_FLASHING_GUIDE.md`, `Documentation/COMPONENT_TESTING_CHECKLIST.md`, `Releases/Firmware/FLASHING.md` hash updated.

@@ -1,5 +1,6 @@
 #include "config_manager.h"
 
+#include <Arduino.h>
 #include <Preferences.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,7 +125,14 @@ void ConfigManager::ensureDefaultsLocked() {
     copyStr(cloud_.deviceId, sizeof(cloud_.deviceId), FW_DEFAULT_DEVICE_ID);
   }
   if (strlen(softApPass_) < 8) {
-    copyStr(softApPass_, sizeof(softApPass_), DEFAULT_SOFTAP_PASS);
+    if (strlen(DEFAULT_SOFTAP_PASS) >= 8) {
+      copyStr(softApPass_, sizeof(softApPass_), DEFAULT_SOFTAP_PASS);
+    } else {
+      copyStr(softApPass_, sizeof(softApPass_), "W2W-Setup-2026");
+      Serial.println(
+          "[CFG] WARNING: DEFAULT_SOFTAP_PASS < 8 chars (WPA2 needs 8-63); "
+          "using fallback 'W2W-Setup-2026'");
+    }
   }
   if (!isValidPinDigits(pinHmac_) || strlen(pinHash_) != 64) {
     const char* defPin =

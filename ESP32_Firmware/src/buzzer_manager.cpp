@@ -83,7 +83,8 @@ void BuzzerManager::update(uint32_t nowMonoMs) {
   }
 
   if (startupActive_) {
-    if (static_cast<uint32_t>(nowMonoMs - startupStartMs_) >= kStartupMs) {
+    const int32_t el = static_cast<int32_t>(nowMonoMs - startupStartMs_);
+    if (el >= static_cast<int32_t>(kStartupMs)) {
       startupActive_ = false;
       patternStartMs_ = nowMonoMs;
       stepIndex_ = 0;
@@ -121,7 +122,8 @@ void BuzzerManager::update(uint32_t nowMonoMs) {
   }
 
   const uint32_t dur = steps[stepIndex_];
-  if (static_cast<uint32_t>(nowMonoMs - patternStartMs_) >= dur) {
+  const int32_t el = static_cast<int32_t>(nowMonoMs - patternStartMs_);
+  if (el >= static_cast<int32_t>(dur)) {
     patternStartMs_ = nowMonoMs;
     stepIndex_ = static_cast<uint8_t>((stepIndex_ + 1) % stepCount);
     writePin((stepIndex_ % 2) == 0);

@@ -63,6 +63,10 @@ class CloudManager {
   bool metaBootAtSynced_ = false;
   uint32_t backoffMs_ = 5000u;
   uint32_t nextAuthAttemptMs_ = 0;
+  uint32_t netBackoffMs_ = 5000u;
+  uint32_t nextNetAttemptMs_ = 0;
+  uint32_t ntpWaitStartMs_ = 0;
+  bool lastTransportFail_ = false;
   uint32_t lastPollMs_ = 0;
   uint32_t lastTelemetryMs_ = 0;
   uint32_t lastHeartbeatMs_ = 0;

@@ -106,7 +106,9 @@ void MotorChannel::stop(uint32_t nowMonoMs) {
 
 void MotorChannel::update(uint32_t nowMonoMs, uint32_t maxRunS) {
   if (!on_) return;
-  const uint32_t runMs = static_cast<uint32_t>(nowMonoMs - startMonoMs_);
+  const int32_t runSigned = static_cast<int32_t>(nowMonoMs - startMonoMs_);
+  if (runSigned < 0) return;
+  const uint32_t runMs = static_cast<uint32_t>(runSigned);
   if (maxRunS > 0 && runMs >= maxRunS * 1000u) {
     Serial.printf("[MOTOR] %s TIMEOUT after %lus -> STOP\n", name_,
                   static_cast<unsigned long>(runMs / 1000u));
@@ -120,8 +122,8 @@ void MotorChannel::update(uint32_t nowMonoMs, uint32_t maxRunS) {
     return;
   }
 
-  const uint32_t rampElapsed =
-      static_cast<uint32_t>(nowMonoMs - rampStartMs_);
+  const int32_t rampSigned = static_cast<int32_t>(nowMonoMs - rampStartMs_);
+  const uint32_t rampElapsed = rampSigned < 0 ? 0u : static_cast<uint32_t>(rampSigned);
   if (rampElapsed >= MOTOR_RAMP_MS) {
     applyPwm(targetSpeed_);
     return;

@@ -194,11 +194,16 @@ class LocalLanClient {
         );
       }
 
+      final cleanIp = ip
+          .trim()
+          .replaceFirst(RegExp(r'^https?://'), '')
+          .split('/')
+          .first;
       final paired = PairedDevice(
         pairId: pairId,
         deviceId: (pairMap['deviceId'] ?? deviceId).toString(),
         name: deviceName ?? 'Smart Waste-to-Wealth',
-        ip: ip.trim(),
+        ip: cleanIp,
         sessionKey: sessionKey,
         counter: asInt(pairMap['counter'], 0),
         pairedAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -212,16 +217,21 @@ class LocalLanClient {
           message: 'Timed out contacting ESP32 for pairing.',
         ),
       );
-    } on SocketException {
-      return const Err(
+    } on SocketException catch (e) {
+      final hint = e.osError?.message.trim();
+      return Err(
         AppFailure(
           code: 'UNREACHABLE',
-          message: 'ESP32 not reachable. Connect to its Wi-Fi network first.',
+          message:
+              'ESP32 not reachable (turn Mobile Data OFF when on W2W-Setup Wi-Fi)${hint != null && hint.isNotEmpty ? ' — $hint' : ''}.',
         ),
       );
-    } catch (_) {
-      return const Err(
-        AppFailure(code: 'PAIR_ERROR', message: 'Pairing failed unexpectedly.'),
+    } catch (e) {
+      return Err(
+        AppFailure(
+          code: 'PAIR_ERROR',
+          message: 'Pairing failed unexpectedly (${e.runtimeType}).',
+        ),
       );
     }
   }

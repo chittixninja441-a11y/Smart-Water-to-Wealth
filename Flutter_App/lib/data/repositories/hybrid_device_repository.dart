@@ -49,19 +49,24 @@ class HybridDeviceRepository implements DeviceRepository {
 
   @override
   Future<void> start() async {
+    final starts = <Future<void>>[];
     if (mode != ConnectionMode.cloud && localRepo != null) {
       _localSub = localRepo!.snapshots.listen((snap) {
         _latestLocal = snap;
         _emitMerged();
       });
-      await localRepo!.start();
+      starts.add(localRepo!.start());
     }
     if (mode != ConnectionMode.local && cloudRepo != null) {
       _cloudSub = cloudRepo!.snapshots.listen((snap) {
         _latestCloud = snap;
         _emitMerged();
       });
-      await cloudRepo!.start();
+      starts.add(cloudRepo!.start());
+    }
+    _emitMerged();
+    if (starts.isNotEmpty) {
+      await Future.wait(starts);
     }
     _emitMerged();
   }

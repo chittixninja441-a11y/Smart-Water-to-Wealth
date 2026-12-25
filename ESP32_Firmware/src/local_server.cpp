@@ -252,7 +252,7 @@ bool LocalServer::verifySignedRequest(const char* method, const char* path,
     return false;
   }
 
-  PairingRecord rec;
+  static PairingRecord rec;
   if (!deps_.cfg->findPairing(pairHdr.c_str(), rec)) {
     sendJson(401, "{\"error\":\"UNAUTHORIZED\",\"message\":\"Unknown pairId\"}");
     return false;
@@ -412,7 +412,7 @@ void LocalServer::onPair() {
 
 void LocalServer::onPairCounter() {
   String pairId = server_.arg("pairId");
-  PairingRecord rec;
+  static PairingRecord rec;
   if (!deps_.cfg->findPairing(pairId.c_str(), rec)) {
     sendJson(404, "{\"error\":\"UNAUTHORIZED\",\"message\":\"Unknown pairId\"}");
     return;
@@ -429,7 +429,8 @@ void LocalServer::onStatus() {
   char pairId[12] = "";
   if (!verifySignedRequest("GET", "/api/status", "", pairId)) return;
 
-  TelemetrySnapshot snap = deps_.shared->read();
+  static TelemetrySnapshot snap;
+  deps_.shared->readInto(snap);
   JsonDocument doc;
   writeStatusPayload(snap, doc.to<JsonObject>());
   String out;
@@ -451,12 +452,13 @@ void LocalServer::onCommand() {
 
   char devId[40];
   deps_.cfg->deviceId(devId, sizeof(devId));
-  CommandInput cmd;
+  static CommandInput cmd;
   parseCommandJson(doc.as<JsonObjectConst>(), true, pairId, devId,
                    deps_.wifi->nowEpochMs(), static_cast<uint64_t>(millis()),
                    cmd);
 
-  CommandAck ack;
+  static CommandAck ack;
+  ack = CommandAck{};
   deps_.cmdProc->executeLocalSync(cmd, ack, *deps_.reported, *deps_.settings,
                                   *deps_.display, *deps_.motors, *deps_.relays,
                                   *deps_.buzzer, *deps_.safety, *deps_.cfg,

@@ -98,9 +98,12 @@ Future<void> showConnectivityModeSheet(
     isScrollControlled: true,
     builder: (ctx) => Consumer(
       builder: (ctx, sheetRef, _) {
-        final prefs = sheetRef.watch(appPreferencesProvider);
+        final (connectionMode, cloudConfigured) = sheetRef.watch(
+          appPreferencesProvider.select(
+            (p) => (p.connectionMode, p.firebaseConfig.isConfigured),
+          ),
+        );
         final paired = sheetRef.watch(pairedDeviceProvider);
-        final cloudConfigured = prefs.firebaseConfig.isConfigured;
 
         final options = [
           (
@@ -154,7 +157,7 @@ Future<void> showConnectivityModeSheet(
                   const SizedBox(height: 12),
                   for (final opt in options) ...[
                     _ModeOptionCard(
-                      selected: prefs.connectionMode == opt.mode,
+                      selected: connectionMode == opt.mode,
                       title: opt.title,
                       subtitle: opt.subtitle,
                       icon: opt.icon,

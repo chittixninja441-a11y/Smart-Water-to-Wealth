@@ -34,7 +34,9 @@ class DashboardScreen extends ConsumerWidget {
     final snapAsync = ref.watch(deviceSnapshotProvider);
     final snap = snapAsync.value ?? const DeviceSnapshot();
     final role = ref.watch(authControllerProvider).effectiveRole;
-    final prefs = ref.watch(appPreferencesProvider);
+    final connectionMode = ref.watch(
+      appPreferencesProvider.select((p) => p.connectionMode),
+    );
     final tel = snap.telemetry;
     final activeAlerts = snap.unacknowledgedActiveAlerts;
 
@@ -110,7 +112,7 @@ class DashboardScreen extends ConsumerWidget {
                   ],
                   const SizedBox(height: 12),
                   _ConnectivityModeBar(
-                    selected: prefs.connectionMode,
+                    selected: connectionMode,
                     onSelect: (m) => ref
                         .read(appPreferencesProvider.notifier)
                         .setConnectionMode(m),
@@ -403,7 +405,7 @@ class DashboardScreen extends ConsumerWidget {
                         ),
                         _QuickActionTile(
                           title: 'Connectivity',
-                          subtitle: prefs.connectionMode.shortLabel,
+                          subtitle: connectionMode.shortLabel,
                           icon: Icons.settings_input_antenna_rounded,
                           accent: AppColors.warning,
                           onTap: () => showConnectivityModeSheet(

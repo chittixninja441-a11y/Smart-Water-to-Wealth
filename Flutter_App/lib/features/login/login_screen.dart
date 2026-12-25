@@ -185,8 +185,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    final prefs = ref.watch(appPreferencesProvider);
-    final configured = prefs.firebaseConfig.isConfigured;
+    final configured = ref.watch(
+      appPreferencesProvider.select((p) => p.firebaseConfig.isConfigured),
+    );
 
     return Scaffold(
       body: SafeArea(

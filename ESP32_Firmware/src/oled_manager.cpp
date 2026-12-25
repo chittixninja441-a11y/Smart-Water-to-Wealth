@@ -123,8 +123,9 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
                          DisplayState& displayState) {
   bool expired = false;
   if (displayState.mode != DisplayMode::AUTO && displayState.durationS > 0) {
-    if (static_cast<uint32_t>(nowMonoMs - displayState.appliedMonoMs) >=
-        displayState.durationS * 1000u) {
+    const int32_t elapsed =
+        static_cast<int32_t>(nowMonoMs - displayState.appliedMonoMs);
+    if (elapsed >= static_cast<int32_t>(displayState.durationS * 1000u)) {
       displayState.mode = DisplayMode::AUTO;
       displayState.durationS = 0;
       displayState.revision++;

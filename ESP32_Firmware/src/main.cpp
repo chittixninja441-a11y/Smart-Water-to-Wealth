@@ -33,6 +33,12 @@
 
 using namespace w2w;
 
+// Double default Arduino loopTask stack (8 KB -> 16 KB) so WebServer +
+// HMAC-SHA256 + ArduinoJson never overflow onto Core 0 / heap_tlsf RAM.
+size_t getArduinoLoopTaskStackSize(void) {
+  return 16384;
+}
+
 namespace {
 
 // Latch every actuator/indicator output pin to its OFF level immediately.
@@ -89,7 +95,8 @@ char gSerialBuf[256]{};
 size_t gSerialLen = 0;
 
 void publishSnapshotNow(uint32_t nowMs) {
-  TelemetrySnapshot snap;
+  static TelemetrySnapshot snap;
+  snap = TelemetrySnapshot{};
   snap.seq = ++gTelemetrySeq;
   snap.ts = gWifi.nowEpochMs();
   snap.uptimeMs = nowMs;
@@ -177,7 +184,7 @@ void printSerialStatus() {
                 gReported.stage5On ? "ON" : "OFF",
                 toString(gSafety.logic().currentLock(gGasAlarm, gTempAlarm)),
                 static_cast<unsigned long>(gReported.revision));
-  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | pin <digits> | status | factory-reset CONFIRM");
+  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | status | factory-reset CONFIRM");
 }
 
 void handleSerialCommand(char* line) {
@@ -224,6 +231,29 @@ void handleSerialCommand(char* line) {
     } else {
       Serial.println("[CLI] Invalid cloud config (https:// URL and valid deviceId required)");
     }
+  } else if (strEq(argv[0], "mode")) {
+    if (argc < 2) {
+      Serial.printf("[CLI] Current mode: %s. Usage: mode <local|hybrid|cloud>\n",
+                    toString(gSettings.connectionMode));
+      return;
+    }
+    ConnectionMode nextMode;
+    if (strEq(argv[1], "local") || strEq(argv[1], "LOCAL")) {
+      nextMode = ConnectionMode::LOCAL;
+    } else if (strEq(argv[1], "hybrid") || strEq(argv[1], "HYBRID")) {
+      nextMode = ConnectionMode::HYBRID;
+    } else if (strEq(argv[1], "cloud") || strEq(argv[1], "CLOUD")) {
+      nextMode = ConnectionMode::CLOUD;
+    } else {
+      Serial.println("[CLI] Usage: mode <local|hybrid|cloud>");
+      return;
+    }
+    gSettings.connectionMode = nextMode;
+    gConfig.saveSettings(gSettings);
+    gShared.markSettingsDirty();
+    Serial.printf("[CLI] ESP32 connectionMode set to %s (Cloud sync %s)\n",
+                  toString(nextMode),
+                  nextMode == ConnectionMode::LOCAL ? "OFF" : "ON");
   } else if (strEq(argv[0], "pin")) {
     if (argc < 2) {
       Serial.println("[CLI] Usage: pin <6-8 digits>");
@@ -412,8 +442,9 @@ void loop() {
                           gBuzzer, gSafety, gConfig, gWifi, gShared, gGasAlarm,
                           gTempAlarm);
 
-  // Update motor soft-start ramps and max-run timeouts
-  gMotors.update(nowMs, static_cast<uint32_t>(gSettings.motorMaxRunS));
+  // Update motor soft-start ramps and max-run timeouts (use fresh millis() so
+  // commands executed in processPending() cannot be ahead of update timestamp).
+  gMotors.update(millis(), static_cast<uint32_t>(gSettings.motorMaxRunS));
   if (gMotors.stage1().consumeTimedOut()) {
     gReported.stage1On = false;
     gReported.stage1RampPct = 0;
@@ -442,8 +473,9 @@ void loop() {
     bp = BuzzerPattern::EMERGENCY;
   } else if (gTempAlarm) bp = BuzzerPattern::TEMP;
   else if (gasFault || dhtFault) bp = BuzzerPattern::FAULT;
-  gBuzzer.setPattern(bp, nowMs);
-  gBuzzer.update(nowMs);
+  const uint32_t bzNowMs = millis();
+  gBuzzer.setPattern(bp, bzNowMs);
+  gBuzzer.update(bzNowMs);
 
   // Network & Local LAN server
   gWifi.update(nowMs, gSettings.connectionMode, gConfig.wifi());
@@ -454,8 +486,9 @@ void loop() {
     gLastSnapshotMs = nowMs;
     publishSnapshotNow(nowMs);
   }
-  TelemetrySnapshot latestSnap = gShared.read();
-  if (gOled.update(nowMs, latestSnap, gDisplay)) {
+  static TelemetrySnapshot latestSnap;
+  gShared.readInto(latestSnap);
+  if (gOled.update(millis(), latestSnap, gDisplay)) {
     gConfig.saveDisplayConfig(gDisplay);
     gShared.markDisplayDirty();
   }

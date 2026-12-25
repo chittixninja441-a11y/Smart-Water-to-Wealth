@@ -189,6 +189,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Future<void> _setEsp32CloudSync(
+    bool enable, {
+    required String activePath,
+  }) async {
+    if (!enable && activePath != 'local') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Disable ESP32 Cloud Sync?'),
+          content: const Text(
+            'You are not currently connected over Local Wi-Fi. Turning ESP32 '
+            'Cloud Sync OFF will disconnect the app from Firebase until you '
+            'pair locally or run "mode hybrid" on USB Serial.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Turn OFF'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    await dispatchCommandWithFeedback(
+      context,
+      ref,
+      action: ProtocolActions.setSettings,
+      params: {'connectionMode': enable ? 'HYBRID' : 'LOCAL'},
+    );
+  }
+
   Future<void> _provisionWifi(PairedDevice paired, bool outputsOn) async {
     final ssid = _wifiSsidCtrl.text.trim();
     final pass = _wifiPassCtrl.text;
@@ -320,7 +356,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   );
                 }).toList(),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'ESP32 Cloud Sync (Device)',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    snap.isLive
+                        ? (snap.settings.connectionMode == 'LOCAL'
+                              ? 'OFF — ESP32 runs offline (Local Wi-Fi only)'
+                              : 'ON — ESP32 syncs with Firebase (${snap.settings.connectionMode})')
+                        : 'Connect to ESP32 to toggle device-side Firebase sync',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  value: snap.settings.connectionMode != 'LOCAL',
+                  onChanged: (role.canControl && snap.isLive)
+                      ? (val) => _setEsp32CloudSync(
+                          val,
+                          activePath: snap.connectionStatus.activePath,
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 8),
               const Text(
                 'Appearance',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),

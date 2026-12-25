@@ -11,14 +11,20 @@
 // ============================================================================
 // Electrical Logic (configurable for bench/wiring changes)
 // ============================================================================
-// 5V active-LOW relay module driven via 2N2222A NPN open-collector stage
-// (1k base resistor, 10k base pulldown) -> GPIO HIGH turns relay ON.
-// Set to 0 only if driving an active-LOW relay module directly from GPIO.
+// 5V active-LOW relay module:
+// - Set to 0 when connected directly to GPIO18/19 (LOW = ON, HIGH = OFF) —
+//   bench-verified active-LOW on 2026-12-24 ('r1h' turns relay OFF).
+// - Set to 1 ONLY if driven via a 2N2222A NPN open-collector inverter.
+// WARNING: Verify relay IN1/IN2 do not backfeed > 3.3 V into GPIO18/19.
 #ifndef RELAY_GPIO_ACTIVE_HIGH
-#define RELAY_GPIO_ACTIVE_HIGH 1
+#define RELAY_GPIO_ACTIVE_HIGH 0
 #endif
 
-// 5V active-LOW buzzer module driven via 2N2222A NPN stage -> GPIO HIGH = ON.
+// 5V active-LOW buzzer module:
+// - Set to 1 when driven via a BC547 (or 2N2222A) NPN open-collector inverter
+//   (1k base resistor, 10k base pulldown) -> GPIO23 HIGH turns buzzer ON.
+//   Bench-confirmed BC547 NPN on 2026-12-24 (flat face toward you: C-B-E).
+// - Set to 0 ONLY if driving a 3.3V-safe active-LOW buzzer directly from GPIO.
 #ifndef BUZZER_GPIO_ACTIVE_HIGH
 #define BUZZER_GPIO_ACTIVE_HIGH 1
 #endif

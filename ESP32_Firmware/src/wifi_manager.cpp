@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include "config.h"
@@ -13,6 +14,7 @@ namespace w2w {
 void WifiManager::begin(const ConfigManager& cfg, ConnectionMode mode) {
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
+  WiFi.setSleep(false);  // Avoid modem-sleep TLS/select timeouts in AP+STA mode.
 
   uint8_t mac[6]{};
   WiFi.macAddress(mac);
@@ -38,12 +40,24 @@ void WifiManager::begin(const ConfigManager& cfg, ConnectionMode mode) {
 
 void WifiManager::startAp(const char* password) {
   if (apActive_) return;
+  const uint32_t nowMs = millis();
+  if (apTriedOnce_ && static_cast<uint32_t>(nowMs - lastApAttemptMs_) < 10000u) {
+    return;
+  }
+  apTriedOnce_ = true;
+  lastApAttemptMs_ = nowMs;
+  if (!password || strlen(password) < 8) {
+    Serial.println("[WIFI] SoftAP passphrase must be 8-63 chars; AP disabled");
+    return;
+  }
   WiFi.mode(WIFI_AP_STA);
   bool ok = WiFi.softAP(apSsid_, password);
   apActive_ = ok;
   if (ok) {
     Serial.printf("[WIFI] SoftAP active: SSID=%s IP=%s\n", apSsid_,
                   WiFi.softAPIP().toString().c_str());
+  } else {
+    Serial.println("[WIFI] SoftAP failed to start; retrying in 10s");
   }
 }
 
@@ -92,7 +106,7 @@ void WifiManager::update(uint32_t nowMonoMs, ConnectionMode mode,
       staConnected_ = true;
       staConnecting_ = false;
       staFailedOnce_ = false;
-      backoffMs_ = 2000u;
+      backoffMs_ = 12000u;
       Serial.printf("[WIFI] STA connected IP=%s RSSI=%d\n",
                     WiFi.localIP().toString().c_str(), WiFi.RSSI());
     }

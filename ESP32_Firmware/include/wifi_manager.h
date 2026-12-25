@@ -35,7 +35,9 @@ class WifiManager {
   bool staConnecting_ = false;
   bool staFailedOnce_ = false;
   uint32_t lastAttemptMs_ = 0;
-  uint32_t backoffMs_ = 2000u;
+  uint32_t lastApAttemptMs_ = 0;
+  bool apTriedOnce_ = false;
+  uint32_t backoffMs_ = 12000u;
   bool ntpStarted_ = false;
   bool ntpSynced_ = false;
   uint64_t bootEpochMs_ = 0;

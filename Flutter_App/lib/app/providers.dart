@@ -337,25 +337,41 @@ final rtdbClientProvider = Provider<RtdbClient>((ref) {
 });
 
 final deviceRepositoryProvider = Provider<DeviceRepository>((ref) {
-  final prefs = ref.watch(appPreferencesProvider);
-  final auth = ref.watch(authControllerProvider);
+  final (apiKey, dbUrl, deviceId, connectionMode) = ref.watch(
+    appPreferencesProvider.select(
+      (p) => (
+        p.firebaseConfig.apiKey,
+        p.firebaseConfig.databaseUrl,
+        p.firebaseConfig.deviceId,
+        p.connectionMode,
+      ),
+    ),
+  );
+  final firebaseConfig = FirebaseConfig(
+    apiKey: apiKey,
+    databaseUrl: dbUrl,
+    deviceId: deviceId,
+  );
+  final (sessionUid, localModeBypass) = ref.watch(
+    authControllerProvider.select((a) => (a.session?.uid, a.localModeBypass)),
+  );
   final paired = ref.watch(pairedDeviceProvider);
   final authClient = ref.watch(firebaseAuthClientProvider);
   final rtdbClient = ref.watch(rtdbClientProvider);
   final lanClient = ref.watch(localLanClientProvider);
 
-  final canUseCloud = prefs.firebaseConfig.isConfigured && auth.session != null;
+  final canUseCloud = firebaseConfig.isConfigured && sessionUid != null;
   final canUseLocal = paired != null;
 
   DeviceRepository repo;
   if (!canUseCloud && !canUseLocal) {
     repo = OfflineDeviceRepository(
       status: ConnectionStatus(
-        state: prefs.firebaseConfig.isConfigured
+        state: firebaseConfig.isConfigured
             ? LivenessState.lastKnownCached
             : LivenessState.unconfigured,
         activePath: 'none',
-        detail: auth.localModeBypass
+        detail: localModeBypass
             ? 'No ESP32 paired yet. Open Settings → Local Wi-Fi Pairing.'
             : 'Configure Firebase and sign in, or pair an ESP32 in Local Wi-Fi Mode.',
       ),
@@ -363,7 +379,7 @@ final deviceRepositoryProvider = Provider<DeviceRepository>((ref) {
   } else {
     final cloudRepo = canUseCloud
         ? CloudDeviceRepository(
-            config: prefs.firebaseConfig,
+            config: firebaseConfig,
             authClient: authClient,
             rtdbClient: rtdbClient,
           )
@@ -372,7 +388,7 @@ final deviceRepositoryProvider = Provider<DeviceRepository>((ref) {
         ? LocalDeviceRepository(lanClient: lanClient, pairedDevice: paired)
         : null;
     repo = HybridDeviceRepository(
-      mode: prefs.connectionMode,
+      mode: connectionMode,
       cloudRepo: cloudRepo,
       localRepo: localRepo,
     );

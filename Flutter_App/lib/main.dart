@@ -23,11 +23,13 @@ class SmartWasteToWealthApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(appPreferencesProvider);
+    final themeMode = ref.watch(
+      appPreferencesProvider.select((p) => p.themeMode),
+    );
     return MaterialApp(
       title: '${AppConfig.appName} — ${AppConfig.developerName}',
       debugShowCheckedModeBanner: false,
-      themeMode: prefs.themeMode,
+      themeMode: themeMode,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       home: const AppRoot(),

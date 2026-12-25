@@ -19,13 +19,17 @@ void SharedState::publish(const TelemetrySnapshot& snap) {
 
 TelemetrySnapshot SharedState::read() const {
   TelemetrySnapshot copy;
-  if (!mutex_) return copy;
-  xSemaphoreTake(mutex_, portMAX_DELAY);
-  copy = snap_;
-  copy.net.cloudState = cloudState_;
-  copy.net.cloud = cloudOnline_;
-  xSemaphoreGive(mutex_);
+  readInto(copy);
   return copy;
+}
+
+void SharedState::readInto(TelemetrySnapshot& out) const {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  out = snap_;
+  out.net.cloudState = cloudState_;
+  out.net.cloud = cloudOnline_;
+  xSemaphoreGive(mutex_);
 }
 
 void SharedState::setCloudState(CloudState st, bool online) {

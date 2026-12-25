@@ -72,7 +72,9 @@ class AboutScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(appPreferencesProvider);
+    final teamMembers = ref.watch(
+      appPreferencesProvider.select((p) => p.teamMembers),
+    );
     final appVersion =
         ref.watch(appVersionProvider).value ?? AppConfig.appVersionFallback;
     final snap =
@@ -300,13 +302,12 @@ class AboutScreen extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SectionHeader(
-                title: 'Project Team (${prefs.teamMembers.length})',
+                title: 'Project Team (${teamMembers.length})',
                 subtitle: 'Editable and persisted locally',
                 icon: Icons.groups_rounded,
                 accent: AppColors.teal,
                 trailing: OutlinedButton.icon(
-                  onPressed: () =>
-                      _editTeamDialog(context, ref, prefs.teamMembers),
+                  onPressed: () => _editTeamDialog(context, ref, teamMembers),
                   icon: const Icon(Icons.edit_outlined, size: 16),
                   label: const Text('Edit'),
                 ),
@@ -315,7 +316,7 @@ class AboutScreen extends ConsumerWidget {
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
-                children: prefs.teamMembers.map((name) {
+                children: teamMembers.map((name) {
                   final highlighted = name == AppConfig.highlightedMember;
                   return Container(
                     padding: const EdgeInsets.symmetric(

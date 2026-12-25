@@ -30,6 +30,7 @@ class SharedState {
 
   void publish(const TelemetrySnapshot& snap);
   TelemetrySnapshot read() const;
+  void readInto(TelemetrySnapshot& out) const;
 
   void setCloudState(CloudState st, bool online);
   CloudState cloudState() const;
