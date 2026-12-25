@@ -90,6 +90,20 @@ void ConfigManager::loadLocked() {
   display_.durationS = prefs.getUInt("d_dur", 0);
   display_.driver = static_cast<OledDriver>(
       prefs.getUChar("d_drv", static_cast<uint8_t>(OledDriver::SH1106)));
+  copyStr(oledImageHash_, sizeof(oledImageHash_),
+          prefs.getString("d_imgh", "").c_str());
+  hasOledImage_ = (prefs.getBytesLength("d_img") == kOledImageBytes) &&
+                  isValidHexString(oledImageHash_, 64);
+  display_.hasImage = hasOledImage_;
+  if (hasOledImage_) {
+    copyStr(display_.imageHash, sizeof(display_.imageHash), oledImageHash_);
+  } else {
+    oledImageHash_[0] = '\0';
+    display_.imageHash[0] = '\0';
+    if (display_.mode == DisplayMode::IMAGE) {
+      display_.mode = DisplayMode::AUTO;
+    }
+  }
 
   // Pairings
   nextPairOrder_ = prefs.getUInt("p_next", 1);
@@ -488,6 +502,8 @@ void ConfigManager::saveDisplayConfig(const DisplayState& d) {
   copyStr(display_.text, sizeof(display_.text), d.text);
   display_.durationS = d.durationS;
   display_.driver = d.driver;
+  display_.hasImage = hasOledImage_;
+  copyStr(display_.imageHash, sizeof(display_.imageHash), oledImageHash_);
   Preferences prefs;
   if (prefs.begin(kNvsNs, false)) {
     prefs.putUChar("d_mode", static_cast<uint8_t>(display_.mode));
@@ -497,6 +513,58 @@ void ConfigManager::saveDisplayConfig(const DisplayState& d) {
     prefs.end();
   }
   xSemaphoreGive(mutex_);
+}
+
+bool ConfigManager::loadOledImage(uint8_t outBits[kOledImageBytes],
+                                  char outHash[65]) const {
+  if (!outBits || !outHash) return false;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  if (!hasOledImage_) {
+    outHash[0] = '\0';
+    xSemaphoreGive(mutex_);
+    return false;
+  }
+  Preferences prefs;
+  bool ok = false;
+  if (prefs.begin(kNvsNs, true)) {
+    if (prefs.getBytesLength("d_img") == kOledImageBytes &&
+        prefs.getBytes("d_img", outBits, kOledImageBytes) == kOledImageBytes) {
+      copyStr(outHash, 65, oledImageHash_);
+      ok = true;
+    }
+    prefs.end();
+  }
+  xSemaphoreGive(mutex_);
+  return ok;
+}
+
+bool ConfigManager::saveOledImage(const uint8_t bits[kOledImageBytes],
+                                  const char sha256[65], bool& outWroteFlash) {
+  outWroteFlash = false;
+  if (!bits || !sha256 || !isValidHexString(sha256, 64)) return false;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  if (hasOledImage_ && strEq(oledImageHash_, sha256)) {
+    // Identical image already persisted: skip flash write to prevent wear.
+    xSemaphoreGive(mutex_);
+    return true;
+  }
+  Preferences prefs;
+  bool ok = false;
+  if (prefs.begin(kNvsNs, false)) {
+    const size_t wrote = prefs.putBytes("d_img", bits, kOledImageBytes);
+    const size_t hWrote = prefs.putString("d_imgh", sha256);
+    prefs.end();
+    if (wrote == kOledImageBytes && hWrote == 64) {
+      hasOledImage_ = true;
+      copyStr(oledImageHash_, sizeof(oledImageHash_), sha256);
+      display_.hasImage = true;
+      copyStr(display_.imageHash, sizeof(display_.imageHash), sha256);
+      outWroteFlash = true;
+      ok = true;
+    }
+  }
+  xSemaphoreGive(mutex_);
+  return ok;
 }
 
 bool ConfigManager::factoryReset() {
@@ -515,6 +583,8 @@ bool ConfigManager::factoryReset() {
   pinHmac_[0] = '\0';
   settings_ = SystemSettings{};
   display_ = DisplayState{};
+  hasOledImage_ = false;
+  oledImageHash_[0] = '\0';
   for (uint8_t i = 0; i < MAX_PAIRINGS; ++i) pairings_[i] = PairingRecord{};
   countersDirty_ = false;
   counterDirtyUpdates_ = 0;

@@ -55,6 +55,20 @@ bool sha256SaltedHex(const char* saltHex, const char* value, char outHex[65]) {
   return true;
 }
 
+bool sha256Hex(const uint8_t* data, size_t len, char outHex[65]) {
+  if ((!data && len > 0) || !outHex) return false;
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  uint8_t digest[32]{};
+  bool ok = mbedtls_sha256_starts_ret(&ctx, 0) == 0 &&
+            mbedtls_sha256_update_ret(&ctx, data, len) == 0 &&
+            mbedtls_sha256_finish_ret(&ctx, digest) == 0;
+  mbedtls_sha256_free(&ctx);
+  if (!ok) return false;
+  bytesToHexLower(digest, sizeof(digest), outHex);
+  return true;
+}
+
 void randomHexLower(size_t numBytes, char* outHex) {
   if (!outHex || numBytes == 0) return;
   uint8_t buf[32]{};

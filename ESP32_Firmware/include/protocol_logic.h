@@ -22,6 +22,16 @@ void bytesToHexLower(const uint8_t* bytes, size_t len, char* outHex);
 bool ctEqualStr(const char* a, const char* b);
 bool ctEqualHexLower(const char* expectedLower, const char* providedHex);
 
+// ---- OLED monochrome image constants & strict Base64 decoder (128x64 XBM) ----
+inline constexpr size_t kOledImageWidth = 128u;
+inline constexpr size_t kOledImageHeight = 64u;
+inline constexpr size_t kOledImageBytes = 1024u;
+inline constexpr size_t kOledImageB64Len = 1368u;
+// Strictly decodes an exact 1368-char canonical Base64 string (ending in "=="
+// with zeroed padding bits, no whitespace) into 1024 raw XBM bytes.
+bool decodeOledImageBase64Strict(const char* b64,
+                                 uint8_t outBytes[kOledImageBytes]);
+
 // ---- HMAC message builders (DATABASE_SCHEMA.md §4) ----
 bool buildPairingProofMessage(const char* challenge, const char* clientNonce,
                               char* out, size_t outSize);
@@ -257,6 +267,8 @@ struct CommandEffects {
   bool emergencyReset = false;
   bool settingsChanged = false;
   bool displayChanged = false;
+  bool applyOledImage = false;
+  uint32_t oledImageTicket = 0;
   bool silenceBuzzer = false;
   uint32_t silenceDurationS = 0;
   bool testBuzzer = false;

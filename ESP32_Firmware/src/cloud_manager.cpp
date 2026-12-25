@@ -141,6 +141,8 @@ void writeDisplayJson(const DisplayState& d, JsonObject obj) {
     obj["i2cAddress"] = "";
   }
   obj["detected"] = d.detected;
+  obj["hasImage"] = d.hasImage;
+  obj["imageHash"] = d.imageHash;
   obj["appliedAt"] = d.appliedAt;
   obj["revision"] = d.revision;
 }
@@ -732,7 +734,7 @@ bool CloudManager::pollCommands(const CloudCredentials& creds,
     JsonObjectConst cmdObj = kv.value().as<JsonObjectConst>();
     CommandInput cmd;
     parseCommandJson(cmdObj, false, nullptr, creds.deviceId, nowEpoch, nowMono,
-                     cmd);
+                     cmd, cmdProc_);
     // Schema requirement: commandId must equal the RTDB key.
     if (!strEq(cmd.commandId, key)) {
       cmd.schemaValid = false;

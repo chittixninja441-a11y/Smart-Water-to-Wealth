@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "config.h"
+#include "hmac_crypto.h"
 
 namespace w2w {
 
@@ -18,7 +19,7 @@ bool jsonIsNum(const JsonVariantConst& v) {
 bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
                       const char* localPairId, const char* defaultDeviceId,
                       uint64_t nowEpochMs, uint64_t nowMonoMs64,
-                      CommandInput& out) {
+                      CommandInput& out, CommandProcessor* imgProc) {
   out = CommandInput{};
   out.fromLocal = fromLocal;
   out.firstSeenMonoMs = nowMonoMs64;
@@ -126,6 +127,27 @@ bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
         out.hasBuzzerTestPattern = true;
         out.buzzerTestPattern = tp;
         out.buzzerTestStop = isStop;
+      }
+    }
+
+    if (out.action == CommandAction::SET_OLED_IMAGE) {
+      out.hasOledImage = true;
+      const char* imgB64 = params["image"].is<const char*>()
+                               ? params["image"].as<const char*>()
+                               : nullptr;
+      const char* sha = params["sha256"].is<const char*>()
+                            ? params["sha256"].as<const char*>()
+                            : nullptr;
+      const int32_t w = jsonIsInt(params["width"])
+                            ? params["width"].as<int32_t>()
+                            : 0;
+      const int32_t h = jsonIsInt(params["height"])
+                            ? params["height"].as<int32_t>()
+                            : 0;
+      if (imgProc != nullptr) {
+        imgProc->stageOledImage(imgB64, sha, w, h, out);
+      } else {
+        out.oledImageInvalid = true;
       }
     }
 
@@ -256,6 +278,92 @@ void CommandProcessor::begin(const char* deviceId, const HwCapabilities& caps) {
   if (!cloudAckQueue_) {
     cloudAckQueue_ = xQueueCreate(COMMAND_QUEUE_LEN, sizeof(CommandAck));
   }
+  if (!imageMutex_) {
+    imageMutex_ = xSemaphoreCreateMutex();
+  }
+}
+
+bool CommandProcessor::stageOledImage(const char* b64,
+                                      const char* expectedSha256,
+                                      int32_t width, int32_t height,
+                                      CommandInput& cmd) {
+  cmd.imageWidth = width;
+  cmd.imageHeight = height;
+  if (!b64 || !expectedSha256 ||
+      width != static_cast<int32_t>(kOledImageWidth) ||
+      height != static_cast<int32_t>(kOledImageHeight) ||
+      !isValidHexString(expectedSha256, 64)) {
+    cmd.oledImageInvalid = true;
+    return false;
+  }
+  if (!imageMutex_) {
+    cmd.oledImageBusy = true;
+    return false;
+  }
+  xSemaphoreTake(imageMutex_, portMAX_DELAY);
+  if (imageStaged_) {
+    cmd.oledImageBusy = true;
+    xSemaphoreGive(imageMutex_);
+    return false;
+  }
+  bool ok = decodeOledImageBase64Strict(b64, stagedImage_);
+  char actualHash[65] = "";
+  if (ok) {
+    ok = sha256Hex(stagedImage_, kOledImageBytes, actualHash) &&
+         ctEqualHexLower(actualHash, expectedSha256);
+  }
+  if (!ok) {
+    memset(stagedImage_, 0, sizeof(stagedImage_));
+    cmd.oledImageInvalid = true;
+    xSemaphoreGive(imageMutex_);
+    return false;
+  }
+  if (nextImageTicket_ == 0) nextImageTicket_ = 1;
+  imageTicket_ = nextImageTicket_++;
+  copyStr(stagedImageHash_, sizeof(stagedImageHash_), actualHash);
+  imageStaged_ = true;
+  cmd.imageTicket = imageTicket_;
+  cmd.oledImageHashMatch = true;
+  xSemaphoreGive(imageMutex_);
+  return true;
+}
+
+void CommandProcessor::releaseOledImageTicket(uint32_t ticket) {
+  if (ticket == 0 || !imageMutex_) return;
+  xSemaphoreTake(imageMutex_, portMAX_DELAY);
+  if (imageStaged_ && imageTicket_ == ticket) {
+    imageStaged_ = false;
+    imageTicket_ = 0;
+    stagedImageHash_[0] = '\0';
+  }
+  xSemaphoreGive(imageMutex_);
+}
+
+bool CommandProcessor::applyStagedOledImage(uint32_t ticket,
+                                            ConfigManager& cfg,
+                                            OledManager& oled,
+                                            DisplayState& display,
+                                            bool& outWroteFlash) {
+  outWroteFlash = false;
+  if (ticket == 0 || !imageMutex_) return false;
+  xSemaphoreTake(imageMutex_, portMAX_DELAY);
+  if (!imageStaged_ || imageTicket_ != ticket) {
+    xSemaphoreGive(imageMutex_);
+    return false;
+  }
+  bool ok = cfg.saveOledImage(stagedImage_, stagedImageHash_, outWroteFlash);
+  if (ok) {
+    if (outWroteFlash || !oled.hasCustomImage()) {
+      oled.setCustomImage(stagedImage_);
+    }
+    display.hasImage = true;
+    copyStr(display.imageHash, sizeof(display.imageHash), stagedImageHash_);
+  }
+  imageStaged_ = false;
+  imageTicket_ = 0;
+  stagedImageHash_[0] = '\0';
+  xSemaphoreGive(imageMutex_);
+  return ok;
 }
 
 bool CommandProcessor::enqueueCloud(const CommandInput& cmd) {
@@ -263,8 +371,15 @@ bool CommandProcessor::enqueueCloud(const CommandInput& cmd) {
     if (!estopQueue_) return false;
     return xQueueSend(estopQueue_, &cmd, 0) == pdTRUE;
   }
-  if (!cmdQueue_) return false;
-  return xQueueSend(cmdQueue_, &cmd, 0) == pdTRUE;
+  if (!cmdQueue_) {
+    releaseOledImageTicket(cmd.imageTicket);
+    return false;
+  }
+  if (xQueueSend(cmdQueue_, &cmd, 0) != pdTRUE) {
+    releaseOledImageTicket(cmd.imageTicket);
+    return false;
+  }
+  return true;
 }
 
 bool CommandProcessor::popCloudAck(CommandAck& outAck) {
@@ -278,11 +393,12 @@ void CommandProcessor::cancelStagger() {
 }
 
 void CommandProcessor::applyEffects(
-    const CommandEffects& fx, uint32_t nowMonoMs, uint64_t nowEpochMs,
-    const char* sender, ReportedState& reported, const SystemSettings& settings,
-    const DisplayState& display, MotorManager& motors, RelayManager& relays,
-    BuzzerManager& buzzer, SafetyManager& safety, ConfigManager& cfg,
-    SharedState& shared) {
+    const CommandEffects& fx, const CommandInput& cmd, CommandAck& ack,
+    uint32_t nowMonoMs, uint64_t nowEpochMs, const char* sender,
+    ReportedState& reported, const SystemSettings& settings,
+    DisplayState& display, MotorManager& motors, RelayManager& relays,
+    BuzzerManager& buzzer, OledManager& oled, SafetyManager& safety,
+    ConfigManager& cfg, SharedState& shared) {
   if (fx.cancelStagger) cancelStagger();
 
   if (fx.allOff) {
@@ -371,6 +487,29 @@ void CommandProcessor::applyEffects(
                           : BuzzerTestPattern::NONE));
     shared.markReportedDirty();
   }
+  if (fx.applyOledImage) {
+    bool wroteFlash = false;
+    if (applyStagedOledImage(fx.oledImageTicket, cfg, oled, display,
+                             wroteFlash)) {
+      display.mode = DisplayMode::IMAGE;
+      display.durationS = cmd.hasDisplayDuration
+                              ? static_cast<uint32_t>(cmd.displayDurationS)
+                              : 0;
+      display.appliedAt = nowEpochMs;
+      display.appliedMonoMs = nowMonoMs;
+      display.revision++;
+      cfg.saveDisplayConfig(display);
+      shared.markDisplayDirty();
+      copyStr(ack.result, sizeof(ack.result),
+              wroteFlash ? "OLED image saved & displayed"
+                         : "OLED image displayed (unchanged, flash skipped)");
+    } else {
+      ack.status = CommandStatus::REJECTED;
+      ack.error = CommandError::BUSY;
+      copyStr(ack.result, sizeof(ack.result),
+              "failed to persist OLED image; kept previous image");
+    }
+  }
   if (fx.settingsChanged) {
     cfg.saveSettings(settings);
     shared.markSettingsDirty();
@@ -434,8 +573,9 @@ void CommandProcessor::updateStagger(uint32_t nowMonoMs,
 void CommandProcessor::processPending(
     ReportedState& reported, SystemSettings& settings, DisplayState& display,
     MotorManager& motors, RelayManager& relays, BuzzerManager& buzzer,
-    SafetyManager& safety, ConfigManager& cfg, WifiManager& wifi,
-    SharedState& shared, bool gasAlarmActive, bool tempAlarmActive) {
+    OledManager& oled, SafetyManager& safety, ConfigManager& cfg,
+    WifiManager& wifi, SharedState& shared, bool gasAlarmActive,
+    bool tempAlarmActive) {
   // Always drain priority EMERGENCY_STOP queue first (never overwrites pending E-STOPs).
   CommandInput prio;
   while (estopQueue_ && xQueueReceive(estopQueue_, &prio, 0) == pdTRUE) {
@@ -450,9 +590,10 @@ void CommandProcessor::processPending(
     CommandExecResult res =
         core_.process(prio, tc, reported, settings, display, safety.logic(),
                       gasAlarmActive, tempAlarmActive);
-    applyEffects(res.effects, tc.nowMonoMs, tc.nowEpochMs, prio.sender,
-                 reported, settings, display, motors, relays, buzzer, safety,
-                 cfg, shared);
+    applyEffects(res.effects, prio, res.ack, tc.nowMonoMs, tc.nowEpochMs,
+                 prio.sender, reported, settings, display, motors, relays,
+                 buzzer, oled, safety, cfg, shared);
+    if (prio.imageTicket != 0) releaseOledImageTicket(prio.imageTicket);
     if (!prio.fromLocal && cloudAckQueue_) {
       xQueueSend(cloudAckQueue_, &res.ack, 0);
     }
@@ -472,8 +613,10 @@ void CommandProcessor::processPending(
     CommandExecResult res =
         core_.process(cmd, tc, reported, settings, display, safety.logic(),
                       gasAlarmActive, tempAlarmActive);
-    applyEffects(res.effects, tc.nowMonoMs, tc.nowEpochMs, cmd.sender, reported,
-                 settings, display, motors, relays, buzzer, safety, cfg, shared);
+    applyEffects(res.effects, cmd, res.ack, tc.nowMonoMs, tc.nowEpochMs,
+                 cmd.sender, reported, settings, display, motors, relays,
+                 buzzer, oled, safety, cfg, shared);
+    if (cmd.imageTicket != 0) releaseOledImageTicket(cmd.imageTicket);
     if (!cmd.fromLocal && cloudAckQueue_) {
       xQueueSend(cloudAckQueue_, &res.ack, 0);
     }
@@ -483,12 +626,12 @@ void CommandProcessor::processPending(
 void CommandProcessor::executeLocalSync(
     const CommandInput& cmd, CommandAck& outAck, ReportedState& reported,
     SystemSettings& settings, DisplayState& display, MotorManager& motors,
-    RelayManager& relays, BuzzerManager& buzzer, SafetyManager& safety,
-    ConfigManager& cfg, WifiManager& wifi, SharedState& shared,
-    bool gasAlarmActive, bool tempAlarmActive) {
+    RelayManager& relays, BuzzerManager& buzzer, OledManager& oled,
+    SafetyManager& safety, ConfigManager& cfg, WifiManager& wifi,
+    SharedState& shared, bool gasAlarmActive, bool tempAlarmActive) {
   // First process any already-queued priority / cloud commands serially.
-  processPending(reported, settings, display, motors, relays, buzzer, safety,
-                 cfg, wifi, shared, gasAlarmActive, tempAlarmActive);
+  processPending(reported, settings, display, motors, relays, buzzer, oled,
+                 safety, cfg, wifi, shared, gasAlarmActive, tempAlarmActive);
 
   // Route local command through the exact same CommandCore on core 1 and
   // return its acknowledgement synchronously to the HTTP handler.
@@ -503,8 +646,10 @@ void CommandProcessor::executeLocalSync(
   CommandExecResult res =
       core_.process(cmd, tc, reported, settings, display, safety.logic(),
                     gasAlarmActive, tempAlarmActive);
-  applyEffects(res.effects, tc.nowMonoMs, tc.nowEpochMs, cmd.sender, reported,
-               settings, display, motors, relays, buzzer, safety, cfg, shared);
+  applyEffects(res.effects, cmd, res.ack, tc.nowMonoMs, tc.nowEpochMs,
+               cmd.sender, reported, settings, display, motors, relays, buzzer,
+               oled, safety, cfg, shared);
+  if (cmd.imageTicket != 0) releaseOledImageTicket(cmd.imageTicket);
   outAck = res.ack;
   if (outAck.mirrorToCloud) {
     shared.pushAckMirror(outAck);

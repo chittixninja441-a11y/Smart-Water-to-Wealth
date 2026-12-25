@@ -911,6 +911,157 @@ void testBuzzerTestCommandCore() {
   pass("buzzer_test_command_core");
 }
 
+void testOledImageValidationAndCore() {
+  // Valid canonical Base64 of 1024 bytes of 0x00 -> 1366 'A' chars + "=="
+  char validB64[kOledImageB64Len + 2];
+  memset(validB64, 'A', kOledImageB64Len - 2);
+  validB64[kOledImageB64Len - 2] = '=';
+  validB64[kOledImageB64Len - 1] = '=';
+  validB64[kOledImageB64Len] = '\0';
+
+  uint8_t decoded[kOledImageBytes]{};
+  memset(decoded, 0xFF, sizeof(decoded));
+  EXPECT_TRUE(decodeOledImageBase64Strict(validB64, decoded),
+              "valid 1368-char zero frame decodes");
+  EXPECT_TRUE(decoded[0] == 0 && decoded[1023] == 0, "decoded bytes match 0x00");
+
+  // Encode pattern (0x00, 0x01, ..., 0xFF repeating) and verify strict round-trip
+  static constexpr char kAlpha[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  uint8_t src[kOledImageBytes]{};
+  for (size_t i = 0; i < kOledImageBytes; ++i) {
+    src[i] = static_cast<uint8_t>((i * 37u + 13u) & 0xFFu);
+  }
+  char enc[kOledImageB64Len + 1];
+  size_t e = 0;
+  for (size_t i = 0; i < kOledImageBytes - 1; i += 3) {
+    const uint32_t tri = (static_cast<uint32_t>(src[i]) << 16) |
+                         (static_cast<uint32_t>(src[i + 1]) << 8) | src[i + 2];
+    enc[e++] = kAlpha[(tri >> 18) & 0x3F];
+    enc[e++] = kAlpha[(tri >> 12) & 0x3F];
+    enc[e++] = kAlpha[(tri >> 6) & 0x3F];
+    enc[e++] = kAlpha[tri & 0x3F];
+  }
+  const uint8_t last = src[kOledImageBytes - 1];
+  enc[e++] = kAlpha[(last >> 2) & 0x3F];
+  enc[e++] = kAlpha[(last & 0x03) << 4];
+  enc[e++] = '=';
+  enc[e++] = '=';
+  enc[e] = '\0';
+  EXPECT_TRUE(decodeOledImageBase64Strict(enc, decoded), "pattern base64 ok");
+  EXPECT_TRUE(memcmp(src, decoded, kOledImageBytes) == 0, "pattern round-trip exact");
+
+  // Reject wrong length, bad char, missing padding, and non-zero unused pad bits
+  char badShort[100];
+  memset(badShort, 'A', 98);
+  badShort[98] = '=';
+  badShort[99] = '\0';
+  EXPECT_TRUE(!decodeOledImageBase64Strict(badShort, decoded), "reject short");
+
+  char badChar[kOledImageB64Len + 1];
+  memcpy(badChar, enc, sizeof(badChar));
+  badChar[10] = '!';
+  EXPECT_TRUE(!decodeOledImageBase64Strict(badChar, decoded), "reject bad char");
+
+  char badPadBits[kOledImageB64Len + 1];
+  memcpy(badPadBits, enc, sizeof(badPadBits));
+  badPadBits[kOledImageB64Len - 3] = 'B';  // lower 4 bits = 0001 != 0
+  EXPECT_TRUE(!decodeOledImageBase64Strict(badPadBits, decoded),
+              "reject non-canonical padding bits");
+
+  char badEq[kOledImageB64Len + 1];
+  memcpy(badEq, enc, sizeof(badEq));
+  badEq[kOledImageB64Len - 1] = 'A';
+  EXPECT_TRUE(!decodeOledImageBase64Strict(badEq, decoded), "reject missing ==");
+
+  // DisplayMode::IMAGE enum & SET_DISPLAY guard when no image is stored
+  DisplayMode dm = DisplayMode::AUTO;
+  EXPECT_TRUE(parseDisplayMode("IMAGE", dm) && dm == DisplayMode::IMAGE,
+              "parseDisplayMode IMAGE");
+  EXPECT_STR_EQ(toString(DisplayMode::IMAGE), "IMAGE", "toString IMAGE");
+
+  CommandCore core;
+  HwCapabilities caps;
+  core.reset("w2w-esp32-01", caps);
+  ReportedState rep;
+  SystemSettings set;
+  DisplayState disp;
+  SafetyLogic safety;
+  safety.reset();
+  const uint64_t boot = 1766500000000ULL;
+
+  auto dispImg = makeCmd("c1766500001000-00000020", "cloud", "uid-op",
+                         CommandAction::SET_DISPLAY, boot + 1000, 15000, 1000);
+  dispImg.hasDisplayMode = true;
+  dispImg.displayMode = DisplayMode::IMAGE;
+  auto rNoImg = core.process(dispImg, makeTime(true, boot, boot + 1000, 1000),
+                             rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rNoImg.ack.error),
+                static_cast<int>(CommandError::INVALID_PARAMS),
+                "SET_DISPLAY IMAGE rejected when no image stored");
+
+  // SET_OLED_IMAGE rejects bad checksum / wrong dimensions / viewer / busy
+  auto badImg = makeCmd("c1766500001000-00000021", "cloud", "uid-op",
+                        CommandAction::SET_OLED_IMAGE, boot + 1100, 15000, 1100);
+  badImg.hasOledImage = true;
+  badImg.oledImageHashMatch = false;
+  badImg.imageWidth = 128;
+  badImg.imageHeight = 64;
+  auto rBad = core.process(badImg, makeTime(true, boot, boot + 1100, 1100),
+                           rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rBad.ack.error),
+                static_cast<int>(CommandError::INVALID_PARAMS),
+                "SET_OLED_IMAGE rejects checksum mismatch");
+  EXPECT_TRUE(!rBad.effects.applyOledImage && disp.mode == DisplayMode::AUTO,
+              "rejected image keeps previous mode");
+
+  auto viewerImg = makeCmd("c1766500001000-00000022", "cloud", "uid-view",
+                           CommandAction::SET_OLED_IMAGE, boot + 1200, 15000, 1200);
+  copyStr(viewerImg.senderRole, sizeof(viewerImg.senderRole), "viewer");
+  viewerImg.hasOledImage = true;
+  viewerImg.oledImageHashMatch = true;
+  viewerImg.imageWidth = 128;
+  viewerImg.imageHeight = 64;
+  viewerImg.imageTicket = 1;
+  auto rView = core.process(viewerImg, makeTime(true, boot, boot + 1200, 1200),
+                            rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rView.ack.error),
+                static_cast<int>(CommandError::UNAUTHORIZED),
+                "viewer cannot upload OLED image");
+
+  auto okImg = makeCmd("c1766500001000-00000023", "cloud", "uid-op",
+                       CommandAction::SET_OLED_IMAGE, boot + 1300, 15000, 1300);
+  okImg.hasOledImage = true;
+  okImg.oledImageHashMatch = true;
+  okImg.imageWidth = 128;
+  okImg.imageHeight = 64;
+  okImg.imageTicket = 7;
+  auto rOk = core.process(okImg, makeTime(true, boot, boot + 1300, 1300),
+                          rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rOk.ack.status),
+                static_cast<int>(CommandStatus::EXECUTED),
+                "valid SET_OLED_IMAGE executes");
+  EXPECT_TRUE(rOk.effects.applyOledImage && rOk.effects.oledImageTicket == 7,
+              "applyOledImage carries ticket");
+
+  // Restore College Logo via SET_DISPLAY mode LOGO
+  disp.hasImage = true;
+  disp.mode = DisplayMode::IMAGE;
+  auto logoCmd = makeCmd("c1766500001000-00000024", "cloud", "uid-op",
+                         CommandAction::SET_DISPLAY, boot + 1400, 15000, 1400);
+  logoCmd.hasDisplayMode = true;
+  logoCmd.displayMode = DisplayMode::LOGO;
+  auto rLogo = core.process(logoCmd, makeTime(true, boot, boot + 1400, 1400),
+                            rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rLogo.ack.status),
+                static_cast<int>(CommandStatus::EXECUTED),
+                "Restore College Logo succeeds");
+  EXPECT_EQ_INT(static_cast<int>(disp.mode), static_cast<int>(DisplayMode::LOGO),
+                "mode switched back to LOGO");
+
+  pass("oled_image_validation_and_core");
+}
+
 }  // namespace
 
 int main() {
@@ -929,6 +1080,7 @@ int main() {
   testCloudLinkPolicy();
   testPendingLiveEstopRejectedAfterReboot();
   testBuzzerTestCommandCore();
+  testOledImageValidationAndCore();
 
   printf("\nHost tests summary: %d passed, %d failed\n", gPassed, gFailed);
   return gFailed == 0 ? 0 : 1;

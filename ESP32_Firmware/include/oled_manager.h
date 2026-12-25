@@ -22,6 +22,8 @@ class OledManager {
   bool detected() const { return detected_; }
   uint8_t address() const { return address_; }
   OledDriver driver() const { return driver_; }
+  void setCustomImage(const uint8_t bits[1024]);
+  bool hasCustomImage() const { return hasCustomImage_; }
 
  private:
   void recoverBus();
@@ -37,6 +39,7 @@ class OledManager {
   void drawLogoPage();
   void drawDeveloperPage();
   void drawTeamPage(const DisplayState& d, uint8_t pageIdx);
+  void drawCustomImagePage();
   void drawCustomPage(const DisplayState& d);
   void drawAlertOverride(const TelemetrySnapshot& snap);
 
@@ -48,6 +51,8 @@ class OledManager {
   uint32_t lastDrawMs_ = 0;
   uint32_t lastPageSwitchMs_ = 0;
   uint8_t autoPage_ = 0;
+  uint8_t customImage_[1024]{};
+  bool hasCustomImage_ = false;
 };
 
 }  // namespace w2w

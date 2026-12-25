@@ -850,3 +850,110 @@ test('TEST_BUZZER: admin/operator allowed with valid pattern; viewer/device/inva
     })
   ));
 });
+
+test('SET_OLED_IMAGE: valid 1368-char base64 + sha256 + 128x64 allowed; bad/unauthorized/oversized other params denied', async () => {
+  const opDb = ctxDb(UID_OP1);
+  const adminDb = ctxDb(UID_ADMIN);
+  const viewerDb = ctxDb(UID_VIEWER);
+  const devDb = ctxDb(UID_DEV_A);
+  const base = `/devices/${DEV_A}/commands`;
+
+  const validBytes = Buffer.alloc(1024, 0xAA);
+  const validB64 = validBytes.toString('base64');
+  assert.equal(validB64.length, 1368);
+  const validHash = 'a'.repeat(64);
+
+  // Operator and admin allowed
+  await assertSucceeds(set(
+    ref(opDb, `${base}/c1766500000030-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000030-ab12cd34',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64, sha256: validHash, width: 128, height: 64, durationS: 60 },
+      priority: 0,
+    })
+  ));
+  await assertSucceeds(set(
+    ref(adminDb, `${base}/c1766500000031-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000031-ab12cd34',
+      sender: UID_ADMIN,
+      senderRole: 'admin',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64, sha256: validHash, width: 128, height: 64 },
+      priority: 0,
+    })
+  ));
+
+  // Wrong length, invalid base64, wrong sha256, wrong dimensions denied
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000032-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000032-ab12cd34',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64.slice(0, 100), sha256: validHash, width: 128, height: 64 },
+    })
+  ));
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000033-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000033-ab12cd34',
+      action: 'SET_OLED_IMAGE',
+      params: { image: '!'.repeat(1366) + '==', sha256: validHash, width: 128, height: 64 },
+    })
+  ));
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000034-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000034-ab12cd34',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64, sha256: 'BAD', width: 128, height: 64 },
+    })
+  ));
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000035-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000035-ab12cd34',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64, sha256: validHash, width: 64, height: 64 },
+    })
+  ));
+
+  // Oversized param on a different action still denied
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000036-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000036-ab12cd34',
+      action: 'SET_DISPLAY',
+      params: { mode: 'CUSTOM', text: validB64 },
+    })
+  ));
+
+  // Viewer and device denied
+  await assertFails(set(
+    ref(viewerDb, `${base}/c1766500000037-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000037-ab12cd34',
+      sender: UID_VIEWER,
+      senderRole: 'viewer',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64, sha256: validHash, width: 128, height: 64 },
+    })
+  ));
+  await assertFails(set(
+    ref(devDb, `${base}/c1766500000038-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000038-ab12cd34',
+      sender: UID_DEV_A,
+      senderRole: 'operator',
+      action: 'SET_OLED_IMAGE',
+      params: { image: validB64, sha256: validHash, width: 128, height: 64 },
+    })
+  ));
+
+  // Device display.mode = 'IMAGE' with hasImage + imageHash allowed
+  await assertSucceeds(set(
+    ref(devDb, `/devices/${DEV_A}/display`),
+    validDisplay({ mode: 'IMAGE', hasImage: true, imageHash: validHash })
+  ));
+});

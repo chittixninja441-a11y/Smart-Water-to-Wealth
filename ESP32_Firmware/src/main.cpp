@@ -352,6 +352,19 @@ void setup() {
   gDisplay.detected = gOled.begin(gDisplay.driver);
   gDisplay.i2cAddress = gOled.address();
   gDisplay.driver = gOled.driver();
+  if (gDisplay.hasImage) {
+    uint8_t* bootImg = new uint8_t[kOledImageBytes]();
+    char bootHash[65] = "";
+    if (bootImg && gConfig.loadOledImage(bootImg, bootHash)) {
+      gOled.setCustomImage(bootImg);
+      copyStr(gDisplay.imageHash, sizeof(gDisplay.imageHash), bootHash);
+    } else {
+      gDisplay.hasImage = false;
+      gDisplay.imageHash[0] = '\0';
+      if (gDisplay.mode == DisplayMode::IMAGE) gDisplay.mode = DisplayMode::AUTO;
+    }
+    delete[] bootImg;
+  }
 
   // 6. Command processor (single serialized queue + priority E-STOP slot)
   HwCapabilities caps;
@@ -373,6 +386,7 @@ void setup() {
   deps.motors = &gMotors;
   deps.relays = &gRelays;
   deps.buzzer = &gBuzzer;
+  deps.oled = &gOled;
   deps.safety = &gSafety;
   deps.reported = &gReported;
   deps.settings = &gSettings;
@@ -450,8 +464,8 @@ void loop() {
   // Update staggered ALL_ON and process queued commands (cloud + priority E-STOP)
   gCmdProc.updateStagger(nowMs, gReported, gSettings, gMotors, gRelays, gShared);
   gCmdProc.processPending(gReported, gSettings, gDisplay, gMotors, gRelays,
-                          gBuzzer, gSafety, gConfig, gWifi, gShared, gGasAlarm,
-                          gTempAlarm);
+                          gBuzzer, gOled, gSafety, gConfig, gWifi, gShared,
+                          gGasAlarm, gTempAlarm);
 
   // Update motor soft-start ramps and max-run timeouts (use fresh millis() so
   // commands executed in processPending() cannot be ahead of update timestamp).

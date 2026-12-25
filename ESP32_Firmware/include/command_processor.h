@@ -8,6 +8,7 @@
 #include "buzzer_manager.h"
 #include "config_manager.h"
 #include "motor_manager.h"
+#include "oled_manager.h"
 #include "protocol_logic.h"
 #include "relay_manager.h"
 #include "safety_manager.h"
@@ -16,11 +17,13 @@
 
 namespace w2w {
 
+class CommandProcessor;
+
 // Shared JSON parsers/serializers used by both CloudManager and LocalServer.
 bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
                       const char* localPairId, const char* defaultDeviceId,
                       uint64_t nowEpochMs, uint64_t nowMonoMs64,
-                      CommandInput& out);
+                      CommandInput& out, CommandProcessor* imgProc = nullptr);
 void writeAckJson(const CommandAck& ack, JsonObject obj);
 
 class CommandProcessor {
@@ -36,17 +39,24 @@ class CommandProcessor {
                         ReportedState& reported, SystemSettings& settings,
                         DisplayState& display, MotorManager& motors,
                         RelayManager& relays, BuzzerManager& buzzer,
-                        SafetyManager& safety, ConfigManager& cfg,
-                        WifiManager& wifi, SharedState& shared,
-                        bool gasAlarmActive, bool tempAlarmActive);
+                        OledManager& oled, SafetyManager& safety,
+                        ConfigManager& cfg, WifiManager& wifi,
+                        SharedState& shared, bool gasAlarmActive,
+                        bool tempAlarmActive);
 
   // Core-1 queue drain (called every loop).
   void processPending(ReportedState& reported, SystemSettings& settings,
                       DisplayState& display, MotorManager& motors,
                       RelayManager& relays, BuzzerManager& buzzer,
-                      SafetyManager& safety, ConfigManager& cfg,
-                      WifiManager& wifi, SharedState& shared,
-                      bool gasAlarmActive, bool tempAlarmActive);
+                      OledManager& oled, SafetyManager& safety,
+                      ConfigManager& cfg, WifiManager& wifi,
+                      SharedState& shared, bool gasAlarmActive,
+                      bool tempAlarmActive);
+
+  // 1-slot OLED image staging mailbox (keeps CommandInput small).
+  bool stageOledImage(const char* b64, const char* expectedSha256,
+                      int32_t width, int32_t height, CommandInput& cmd);
+  void releaseOledImageTicket(uint32_t ticket);
 
   // Updates non-blocking staggered ALL_ON sequence.
   void updateStagger(uint32_t nowMonoMs, ReportedState& reported,
@@ -61,18 +71,28 @@ class CommandProcessor {
   CommandCore& core() { return core_; }
 
  private:
-  void applyEffects(const CommandEffects& fx, uint32_t nowMonoMs,
-                    uint64_t nowEpochMs, const char* sender,
-                    ReportedState& reported, const SystemSettings& settings,
-                    const DisplayState& display, MotorManager& motors,
-                    RelayManager& relays, BuzzerManager& buzzer,
+  void applyEffects(const CommandEffects& fx, const CommandInput& cmd,
+                    CommandAck& ack, uint32_t nowMonoMs, uint64_t nowEpochMs,
+                    const char* sender, ReportedState& reported,
+                    const SystemSettings& settings, DisplayState& display,
+                    MotorManager& motors, RelayManager& relays,
+                    BuzzerManager& buzzer, OledManager& oled,
                     SafetyManager& safety, ConfigManager& cfg,
                     SharedState& shared);
+  bool applyStagedOledImage(uint32_t ticket, ConfigManager& cfg,
+                            OledManager& oled, DisplayState& display,
+                            bool& outWroteFlash);
 
   CommandCore core_;
   QueueHandle_t cmdQueue_ = nullptr;
   QueueHandle_t estopQueue_ = nullptr;
   QueueHandle_t cloudAckQueue_ = nullptr;
+  SemaphoreHandle_t imageMutex_ = nullptr;
+  bool imageStaged_ = false;
+  uint32_t imageTicket_ = 0;
+  uint32_t nextImageTicket_ = 1;
+  uint8_t stagedImage_[kOledImageBytes]{};
+  char stagedImageHash_[65] = "";
 
   // Non-blocking staggered ALL_ON state
   bool staggerActive_ = false;

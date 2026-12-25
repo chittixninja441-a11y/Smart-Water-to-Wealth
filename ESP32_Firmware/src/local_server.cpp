@@ -124,6 +124,8 @@ void writeStatusPayload(const TelemetrySnapshot& s,
     disp["i2cAddress"] = "";
   }
   disp["detected"] = s.display.detected;
+  disp["hasImage"] = s.display.hasImage;
+  disp["imageHash"] = s.display.imageHash;
   disp["appliedAt"] = s.display.appliedAt;
   disp["revision"] = s.display.revision;
 
@@ -474,15 +476,15 @@ void LocalServer::onCommand() {
   static CommandInput cmd;
   parseCommandJson(doc.as<JsonObjectConst>(), true, pairId, devId,
                    deps_.wifi->nowEpochMs(), static_cast<uint64_t>(millis()),
-                   cmd);
+                   cmd, deps_.cmdProc);
 
   static CommandAck ack;
   ack = CommandAck{};
   deps_.cmdProc->executeLocalSync(cmd, ack, *deps_.reported, *deps_.settings,
                                   *deps_.display, *deps_.motors, *deps_.relays,
-                                  *deps_.buzzer, *deps_.safety, *deps_.cfg,
-                                  *deps_.wifi, *deps_.shared, *deps_.gasAlarm,
-                                  *deps_.tempAlarm);
+                                  *deps_.buzzer, *deps_.oled, *deps_.safety,
+                                  *deps_.cfg, *deps_.wifi, *deps_.shared,
+                                  *deps_.gasAlarm, *deps_.tempAlarm);
 
   JsonDocument ackDoc;
   writeAckJson(ack, ackDoc.to<JsonObject>());

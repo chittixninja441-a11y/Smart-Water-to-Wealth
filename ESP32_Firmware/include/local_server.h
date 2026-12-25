@@ -7,6 +7,7 @@
 #include "command_processor.h"
 #include "config_manager.h"
 #include "motor_manager.h"
+#include "oled_manager.h"
 #include "relay_manager.h"
 #include "safety_manager.h"
 #include "telemetry_snapshot.h"
@@ -22,6 +23,7 @@ struct LocalServerDeps {
   MotorManager* motors = nullptr;
   RelayManager* relays = nullptr;
   BuzzerManager* buzzer = nullptr;
+  OledManager* oled = nullptr;
   SafetyManager* safety = nullptr;
   ReportedState* reported = nullptr;
   SystemSettings* settings = nullptr;

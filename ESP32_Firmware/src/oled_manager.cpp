@@ -119,6 +119,12 @@ bool OledManager::applyDriver(OledDriver driver) {
   return initController(driver);
 }
 
+void OledManager::setCustomImage(const uint8_t bits[1024]) {
+  if (!bits) return;
+  memcpy(customImage_, bits, sizeof(customImage_));
+  hasCustomImage_ = true;
+}
+
 bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
                          DisplayState& displayState) {
   bool expired = false;
@@ -355,6 +361,14 @@ void OledManager::drawTeamPage(const DisplayState& d, uint8_t pageIdx) {
   u8_->drawStr(0, 64, "LCIT - Dept Chemistry");
 }
 
+void OledManager::drawCustomImagePage() {
+  if (!hasCustomImage_) {
+    drawLogoPage();
+    return;
+  }
+  u8_->drawXBMP(0, 0, 128, 64, customImage_);
+}
+
 void OledManager::drawCustomPage(const DisplayState& d) {
   u8_->setFont(u8g2_font_6x10_tf);
   u8_->drawStr(0, 10, "MESSAGE");
@@ -437,6 +451,9 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
         break;
       case DisplayMode::TEAM:
         drawTeamPage(d, autoPage);
+        break;
+      case DisplayMode::IMAGE:
+        drawCustomImagePage();
         break;
       case DisplayMode::AUTO: {
         const uint8_t p = static_cast<uint8_t>(autoPage % 4u);
