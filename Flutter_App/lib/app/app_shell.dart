@@ -1,9 +1,13 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/config/app_config.dart';
 import '../core/constants/protocol_constants.dart';
 import '../core/theme/app_theme.dart';
+import '../data/services/windows_serial_service.dart';
 import '../domain/models/device_snapshot.dart';
 import '../features/about/about_screen.dart';
 import '../features/alerts/alerts_screen.dart';
@@ -13,6 +17,7 @@ import '../features/emergency/emergency_screen.dart';
 import '../features/login/login_screen.dart';
 import '../features/monitoring/live_monitoring_screen.dart';
 import '../features/oled/oled_screen.dart';
+import '../features/serial/serial_monitor_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../shared/widgets/command_helper.dart';
 import '../shared/widgets/connectivity_banner.dart';
@@ -71,6 +76,11 @@ const List<_NavDestination> _destinations = [
     label: 'About',
     icon: Icons.info_outline_rounded,
     selectedIcon: Icons.info_rounded,
+  ),
+  _NavDestination(
+    label: 'USB Serial',
+    icon: Icons.usb_outlined,
+    selectedIcon: Icons.usb_rounded,
   ),
 ];
 
@@ -228,6 +238,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       5 => const OledScreen(),
       6 => const SettingsScreen(),
       7 => const AboutScreen(),
+      8 => const SerialMonitorScreen(),
       _ => const DashboardScreen(),
     };
 
@@ -478,84 +489,104 @@ class _AppShellState extends ConsumerState<AppShell> {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               child: Column(
-                                children: List.generate(_destinations.length, (
-                                  i,
-                                ) {
-                                  final d = _destinations[i];
-                                  final selected = i == index;
-                                  final color =
-                                      i == 4 && snap.isEmergencyLatched
-                                      ? AppColors.emergency
-                                      : (selected
-                                            ? AppColors.cyan
-                                            : Theme.of(context)
-                                                  .colorScheme
-                                                  .onSurface
-                                                  .withValues(alpha: 0.72));
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(12),
-                                      onTap: () => goTo(i),
-                                      child: Container(
-                                        padding: EdgeInsets.symmetric(
-                                          horizontal: extendRail ? 12 : 0,
-                                          vertical: 10,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: selected
-                                              ? AppColors.teal.withValues(
-                                                  alpha: 0.2,
-                                                )
-                                              : Colors.transparent,
-                                          borderRadius: BorderRadius.circular(
-                                            12,
+                                children: [
+                                  for (final i in [
+                                    0,
+                                    1,
+                                    2,
+                                    3,
+                                    4,
+                                    5,
+                                    if (!kIsWeb &&
+                                        Platform.isWindows &&
+                                        WindowsSerialService.isSupported)
+                                      8,
+                                    6,
+                                    7,
+                                  ])
+                                    Builder(
+                                      builder: (_) {
+                                        final d = _destinations[i];
+                                        final selected = i == index;
+                                        final color =
+                                            i == 4 && snap.isEmergencyLatched
+                                            ? AppColors.emergency
+                                            : (selected
+                                                  ? AppColors.cyan
+                                                  : Theme.of(context)
+                                                        .colorScheme
+                                                        .onSurface
+                                                        .withValues(
+                                                          alpha: 0.72,
+                                                        ));
+                                        return Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
                                           ),
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment: extendRail
-                                              ? MainAxisAlignment.start
-                                              : MainAxisAlignment.center,
-                                          children: [
-                                            Badge(
-                                              isLabelVisible:
-                                                  i == 3 && alertCount > 0,
-                                              label: Text('$alertCount'),
-                                              child: Icon(
-                                                selected
-                                                    ? d.selectedIcon
-                                                    : d.icon,
-                                                color: color,
-                                                size: 21,
+                                          child: InkWell(
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                            onTap: () => goTo(i),
+                                            child: Container(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: extendRail ? 12 : 0,
+                                                vertical: 10,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: selected
+                                                    ? AppColors.teal.withValues(
+                                                        alpha: 0.2,
+                                                      )
+                                                    : Colors.transparent,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: Row(
+                                                mainAxisAlignment: extendRail
+                                                    ? MainAxisAlignment.start
+                                                    : MainAxisAlignment.center,
+                                                children: [
+                                                  Badge(
+                                                    isLabelVisible:
+                                                        i == 3 &&
+                                                        alertCount > 0,
+                                                    label: Text('$alertCount'),
+                                                    child: Icon(
+                                                      selected
+                                                          ? d.selectedIcon
+                                                          : d.icon,
+                                                      color: color,
+                                                      size: 21,
+                                                    ),
+                                                  ),
+                                                  if (extendRail) ...[
+                                                    const SizedBox(width: 12),
+                                                    Expanded(
+                                                      child: Text(
+                                                        d.label,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color: color,
+                                                          fontWeight: selected
+                                                              ? FontWeight.w800
+                                                              : FontWeight.w500,
+                                                          fontSize: 13,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
                                               ),
                                             ),
-                                            if (extendRail) ...[
-                                              const SizedBox(width: 12),
-                                              Expanded(
-                                                child: Text(
-                                                  d.label,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: color,
-                                                    fontWeight: selected
-                                                        ? FontWeight.w800
-                                                        : FontWeight.w500,
-                                                    fontSize: 13,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
+                                          ),
+                                        );
+                                      },
                                     ),
-                                  );
-                                }),
+                                ],
                               ),
                             ),
                           ),

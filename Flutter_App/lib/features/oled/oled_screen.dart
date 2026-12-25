@@ -265,16 +265,8 @@ class _OledScreenState extends ConsumerState<OledScreen> {
 
         const SizedBox(height: 12),
 
-        // Bottom Live Status Strip: Stages, Sensors, Network & Cloud, Alerts
-        _buildLiveStatusGrid(
-          context,
-          snap: snap,
-          netLabel: netLabel,
-          netColor: netColor,
-          teamMembers: teamMembers,
-          teamVisibleOnOled: teamVisibleOnOled,
-          canSend: canSend,
-        ),
+        // Bottom Live Status: Outputs & Stages (Live) + Networking & Cloud
+        _buildLiveStatusGrid(context, snap: snap),
       ],
     );
   }
@@ -722,206 +714,238 @@ class _OledScreenState extends ConsumerState<OledScreen> {
   Widget _buildLiveStatusGrid(
     BuildContext context, {
     required DeviceSnapshot snap,
-    required String netLabel,
-    required Color netColor,
-    required List<String> teamMembers,
-    required bool teamVisibleOnOled,
-    required bool canSend,
   }) {
-    final tel = snap.telemetry;
-    final rep = snap.reportedState;
-    final gasText = snap.isLive && tel?.gas.raw != null
-        ? '${tel!.gas.raw} raw (${tel.gas.state})'
-        : (tel?.gas.isFault == true ? 'FAULT' : '--');
-    final tempText = snap.isLive && tel?.dht.tempC != null && !tel!.dht.isFault
-        ? '${tel.dht.tempC!.toStringAsFixed(1)} °C / ${tel.dht.humidity?.toStringAsFixed(0) ?? '--'}%'
-        : (tel?.dht.isFault == true ? 'FAULT' : '--');
-    final ntuText = snap.isLive && tel?.turbidity.ntu != null
-        ? '${tel!.turbidity.ntu!.toStringAsFixed(1)} NTU [SIM]'
-        : '--';
-    final alerts = snap.unacknowledgedActiveAlerts;
+    final sessionBytes = ref.watch(sessionBandwidthProvider);
+    final totalBytes = ref.watch(
+      appPreferencesProvider.select((p) => p.bandwidthTotalBytes),
+    );
+    final outputsCard = _buildOutputsSection(context, snap);
+    final networkCard = _buildNetworkSection(
+      context,
+      snap: snap,
+      sessionBytes: sessionBytes,
+      totalBytes: totalBytes,
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cols = constraints.maxWidth >= 900
-            ? 3
-            : (constraints.maxWidth >= 560 ? 2 : 1);
-        final w = (constraints.maxWidth - (cols - 1) * 12) / cols;
+        if (constraints.maxWidth >= 820) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: outputsCard),
+              const SizedBox(width: 12),
+              Expanded(child: networkCard),
+            ],
+          );
+        }
+        return Column(
+          children: [outputsCard, const SizedBox(height: 12), networkCard],
+        );
+      },
+    );
+  }
 
-        return Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            // Stages Status Card
-            SizedBox(
-              width: w,
-              child: SectionCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionHeader(
-                      title: 'Stage Outputs',
-                      icon: Icons.account_tree_rounded,
-                      accent: AppColors.running,
-                      trailing: TextButton(
-                        onPressed: canSend
-                            ? () {
-                                setState(() {
-                                  _selectedMode = DisplayMode.auto;
-                                  _livePage = OledLivePage.stages;
-                                });
-                              }
-                            : null,
-                        child: const Text('Preview'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+  Widget _buildOutputsSection(BuildContext context, DeviceSnapshot snap) {
+    final rep = snap.reportedState;
+    final gasFault = snap.telemetry?.gas.isFault == true;
+    return SectionCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Outputs & Stages (Live)',
+            subtitle:
+                'Reported by ESP32 • Rev #${rep.revision} • No feedback sensor',
+            icon: Icons.account_tree_rounded,
+            accent: AppColors.running,
+          ),
+          const SizedBox(height: 10),
+          ...kStageDescriptors.map((stage) {
+            final n = stage.stageNumber;
+            final on = rep.isStageOn(n);
+            final spd = rep.stageSpeed(n);
+            final ramp = rep.stageRampPct(n);
+            final isS2 = !stage.switchable;
+            final color = (isS2 && gasFault)
+                ? AppColors.emergency
+                : (isS2
+                      ? AppColors.cyan
+                      : (on ? AppColors.running : AppColors.darkTextMuted));
+            final badgeText = isS2
+                ? (gasFault ? 'FAULT' : (snap.telemetry?.gas.state ?? 'MON'))
+                : (!snap.isLive
+                      ? 'WAIT'
+                      : (on
+                            ? (stage.supportsSpeed ? 'ON $spd% ($ramp%)' : 'ON')
+                            : 'OFF'));
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(stage.icon, size: 17, color: color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
                       children: [
-                        StatusPill(
-                          label:
-                              'S1 ${rep.stage1.on ? 'ON ${rep.stage1.rampPct}%' : 'OFF'}',
-                          color: rep.stage1.on
-                              ? AppColors.running
-                              : AppColors.darkTextMuted,
-                          compact: true,
+                        Text(
+                          'S$n • ${stage.shortTitle} (${stage.actuatorLabel})',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         StatusPill(
-                          label: 'S2 ${tel?.gas.state ?? 'MON'}',
-                          color: tel?.gas.isFault == true
-                              ? AppColors.emergency
-                              : AppColors.cyan,
-                          compact: true,
-                        ),
-                        StatusPill(
-                          label: 'S3 ${rep.stage3.on ? 'ON' : 'OFF'}',
-                          color: rep.stage3.on
-                              ? AppColors.running
-                              : AppColors.darkTextMuted,
-                          compact: true,
-                        ),
-                        StatusPill(
-                          label:
-                              'S4 ${rep.stage4.on ? 'ON ${rep.stage4.rampPct}%' : 'OFF'}',
-                          color: rep.stage4.on
-                              ? AppColors.running
-                              : AppColors.darkTextMuted,
-                          compact: true,
-                        ),
-                        StatusPill(
-                          label: 'S5 ${rep.stage5.on ? 'ON' : 'OFF'}',
-                          color: rep.stage5.on
-                              ? AppColors.running
-                              : AppColors.darkTextMuted,
+                          label: badgeText,
+                          color: color,
                           compact: true,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Rev #${rep.revision} • Lock: ${safetyLockLabel(rep.safetyLock)}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ),
+            );
+          }),
+          const Divider(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              StatusPill(
+                label: rep.buzzer.silenced
+                    ? 'Buzzer Muted (${rep.buzzer.silenceLeftS}s)'
+                    : 'Buzzer Armed',
+                color: rep.buzzer.silenced
+                    ? AppColors.warning
+                    : AppColors.running,
+                compact: true,
+              ),
+              if (rep.buzzer.isTesting)
+                StatusPill(
+                  label: 'Test: ${rep.buzzer.testPattern}',
+                  color: AppColors.cyan,
+                  compact: true,
+                ),
+              StatusPill(
+                label: 'Lock: ${safetyLockLabel(rep.safetyLock)}',
+                color: rep.hasSafetyLock
+                    ? AppColors.emergency
+                    : AppColors.darkTextMuted,
+                compact: true,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 
-            // Sensors & Alerts Status Card
-            SizedBox(
-              width: w,
-              child: SectionCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionHeader(
-                      title: 'Sensors & Alerts',
-                      icon: Icons.sensors_rounded,
-                      accent: alerts.isEmpty
-                          ? AppColors.cyan
-                          : AppColors.emergency,
-                      trailing: TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _selectedMode = DisplayMode.auto;
-                            _livePage = alerts.isEmpty
-                                ? OledLivePage.sensors
-                                : OledLivePage.alerts;
-                          });
-                        },
-                        child: const Text('Preview'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'MQ-2 Gas: $gasText\nDHT11: $tempText\nTurbidity: $ntuText',
-                      style: const TextStyle(fontSize: 12, height: 1.5),
-                    ),
-                    const SizedBox(height: 6),
-                    StatusPill(
-                      label: alerts.isEmpty
-                          ? 'No Active Alerts'
-                          : '${alerts.length} Active Alert(s)',
-                      color: alerts.isEmpty
-                          ? AppColors.running
-                          : AppColors.emergency,
-                      compact: true,
-                    ),
-                  ],
-                ),
-              ),
-            ),
+  Widget _buildNetworkSection(
+    BuildContext context, {
+    required DeviceSnapshot snap,
+    required int sessionBytes,
+    required int totalBytes,
+  }) {
+    final tel = snap.telemetry;
+    final net = tel?.net;
+    final hb = snap.heartbeat;
+    final pathColor = switch (snap.connectionStatus.state) {
+      LivenessState.cloudConnected => AppColors.running,
+      LivenessState.localConnected => AppColors.cyan,
+      LivenessState.reconnecting ||
+      LivenessState.staleTelemetry => AppColors.warning,
+      _ => AppColors.emergency,
+    };
 
-            // Network, Cloud & Team Visibility Card
-            SizedBox(
-              width: w,
-              child: SectionCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SectionHeader(
-                      title: 'Network, Cloud & Team',
-                      icon: Icons.wifi_tethering_rounded,
-                      accent: netColor,
-                      trailing: TextButton(
-                        onPressed: () {
-                          setState(() {
-                            _selectedMode = DisplayMode.auto;
-                            _livePage = OledLivePage.network;
-                          });
-                        },
-                        child: const Text('Preview'),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Link: $netLabel (${tel?.net.mode ?? snap.settings.connectionMode})\n'
-                      'IP: ${tel?.net.ip.isNotEmpty == true ? tel!.net.ip : '--'} • RSSI: ${tel?.net.rssi ?? 0} dBm\n'
-                      'Heap: ${tel?.heap ?? 0} B • Team: ${teamVisibleOnOled ? 'Displayed' : '${teamMembers.length} ready'}',
-                      style: const TextStyle(fontSize: 12, height: 1.5),
-                    ),
-                    const SizedBox(height: 6),
-                    StatusPill(
-                      label: tel?.net.cloud == true
-                          ? 'ESP32 Cloud: ONLINE'
-                          : 'ESP32 Cloud: OFF/WAIT',
-                      color: tel?.net.cloud == true
-                          ? AppColors.running
-                          : AppColors.warning,
-                      compact: true,
-                    ),
-                  ],
-                ),
-              ),
+    return SectionCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'Networking & Cloud',
+            subtitle: snap.connectionStatus.primaryHeadline(),
+            icon: Icons.cloud_queue_rounded,
+            accent: pathColor,
+          ),
+          const SizedBox(height: 10),
+          _InfoRow(
+            'Active Path',
+            snap.connectionStatus.activePath.toUpperCase(),
+          ),
+          _InfoRow('ESP32 Mode', net?.mode ?? snap.settings.connectionMode),
+          _InfoRow('Wi-Fi', net?.wifi == true ? 'Connected' : 'Down'),
+          _InfoRow('IP Address', net?.ip.isNotEmpty == true ? net!.ip : '--'),
+          _InfoRow('Signal (RSSI)', '${net?.rssi ?? 0} dBm'),
+          _InfoRow(
+            'Cloud Link',
+            net?.cloud == true ? 'ONLINE' : 'OFFLINE / WAIT',
+          ),
+          _InfoRow(
+            'Free Heap',
+            tel != null ? '${(tel.heap / 1024).toStringAsFixed(1)} KB' : '--',
+          ),
+          _InfoRow(
+            'Firmware',
+            snap.meta?.fwVersion.isNotEmpty == true
+                ? 'v${snap.meta!.fwVersion}'
+                : '--',
+          ),
+          _InfoRow(
+            'Uptime',
+            formatUptime(hb?.uptimeMs ?? tel?.uptimeMs ?? 0),
+          ),
+          _InfoRow('Heartbeat Seq', '#${hb?.seq ?? 0}'),
+          _InfoRow(
+            'Data Used',
+            '${formatBytes(sessionBytes)} session • ${formatBytes(totalBytes)} total',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final String label;
+  final String value;
+  const _InfoRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2.5),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
-          ],
-        );
-      },
+          ),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,0 +1,330 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+/// One line captured from (or sent to) the Windows USB serial monitor.
+class SerialLogLine {
+  final DateTime timestamp;
+  final String text;
+  final bool isTx;
+  final bool isSystem;
+  final bool isError;
+
+  const SerialLogLine({
+    required this.timestamp,
+    required this.text,
+    this.isTx = false,
+    this.isSystem = false,
+    this.isError = false,
+  });
+}
+
+/// Pure-Dart Windows USB serial transport powered by PowerShell's
+/// `System.IO.Ports.SerialPort` — zero native C++ plugins, zero CMake changes,
+/// and completely inert on Android/non-Windows platforms.
+class WindowsSerialService {
+  static final RegExp _portPattern = RegExp(r'^COM[0-9]{1,3}$');
+  static const List<int> supportedBaudRates = [
+    9600,
+    57600,
+    115200,
+    230400,
+    460800,
+    921600,
+  ];
+
+  final _lineController = StreamController<SerialLogLine>.broadcast();
+  final _stateController = StreamController<bool>.broadcast();
+
+  Process? _process;
+  StreamSubscription<String>? _stdoutSub;
+  StreamSubscription<String>? _stderrSub;
+  bool _connected = false;
+  String? _activePort;
+  int _activeBaud = 115200;
+
+  Stream<SerialLogLine> get lines => _lineController.stream;
+  Stream<bool> get connectionChanges => _stateController.stream;
+  bool get isConnected => _connected;
+  String? get activePort => _activePort;
+  int get activeBaud => _activeBaud;
+
+  static bool get isSupported => !kIsWeb && Platform.isWindows;
+
+  /// Masks credentials inside `wifi`, `cloud`, and `pin` CLI commands before
+  /// echoing transmitted text to the UI log.
+  static String maskOutgoingCommand(String raw) {
+    final trimmed = raw.trim();
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.isEmpty) return trimmed;
+    final cmd = parts.first.toLowerCase();
+    if (cmd == 'wifi' && parts.length >= 3) {
+      return '${parts[0]} ${parts[1]} ********';
+    }
+    if (cmd == 'cloud' && parts.length >= 5) {
+      return '${parts[0]} ******** ******** ${parts[3]} ********'
+          '${parts.length >= 6 ? ' ${parts[5]}' : ''}';
+    }
+    if (cmd == 'pin' && parts.length >= 2) {
+      return '${parts[0]} ********';
+    }
+    return trimmed;
+  }
+
+  /// Lists available Windows COM ports (e.g. `['COM3', 'COM5']`).
+  Future<List<String>> listPorts() async {
+    if (!isSupported) return const [];
+    try {
+      final res = await Process.run(
+        'powershell.exe',
+        const [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '[System.IO.Ports.SerialPort]::GetPortNames() | Sort-Object',
+        ],
+      ).timeout(const Duration(seconds: 6));
+      if (res.exitCode != 0) return const [];
+      final ports = res.stdout
+          .toString()
+          .split(RegExp(r'\r?\n'))
+          .map((e) => e.trim().toUpperCase())
+          .where((e) => _portPattern.hasMatch(e))
+          .toSet()
+          .toList();
+      ports.sort((a, b) {
+        final na = int.tryParse(a.substring(3)) ?? 0;
+        final nb = int.tryParse(b.substring(3)) ?? 0;
+        return na.compareTo(nb);
+      });
+      return ports;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Opens [portName] at [baudRate] without resetting the ESP32 unless
+  /// [enableDtrRts] is explicitly true.
+  Future<void> connect({
+    required String portName,
+    int baudRate = 115200,
+    bool enableDtrRts = false,
+  }) async {
+    if (!isSupported) {
+      _emitSystem(
+        'USB Serial Monitor is supported on Windows desktop only.',
+        isError: true,
+      );
+      return;
+    }
+    final normalizedPort = portName.trim().toUpperCase();
+    if (!_portPattern.hasMatch(normalizedPort)) {
+      _emitSystem('Invalid COM port name: "$portName".', isError: true);
+      return;
+    }
+    final safeBaud = supportedBaudRates.contains(baudRate) ? baudRate : 115200;
+
+    await disconnect();
+
+    final dtrFlag = enableDtrRts ? r'$true' : r'$false';
+    final script = '''
+\$ErrorActionPreference = 'Stop'
+try {
+  \$port = New-Object System.IO.Ports.SerialPort '$normalizedPort', $safeBaud, 'None', 8, 'One'
+  \$port.Encoding = [System.Text.Encoding]::UTF8
+  \$port.NewLine = "`n"
+  \$port.DtrEnable = $dtrFlag
+  \$port.RtsEnable = $dtrFlag
+  \$port.ReadTimeout = 100
+  \$port.WriteTimeout = 1000
+  \$port.Open()
+  [Console]::Out.WriteLine('__W2W_OPENED__')
+  [Console]::Out.Flush()
+
+  \$stdinTask = [Console]::In.ReadLineAsync()
+  \$buf = New-Object System.Text.StringBuilder
+  while (\$port.IsOpen) {
+    try {
+      \$chunk = \$port.ReadExisting()
+      if (\$chunk -and \$chunk.Length -gt 0) {
+        [void]\$buf.Append(\$chunk)
+        \$text = \$buf.ToString()
+        \$idx = \$text.IndexOf("`n")
+        while (\$idx -ge 0) {
+          \$line = \$text.Substring(0, \$idx).TrimEnd("`r")
+          [Console]::Out.WriteLine(\$line)
+          [Console]::Out.Flush()
+          \$text = \$text.Substring(\$idx + 1)
+          \$idx = \$text.IndexOf("`n")
+        }
+        [void]\$buf.Clear()
+        [void]\$buf.Append(\$text)
+      }
+    } catch {}
+
+    if (\$stdinTask.IsCompleted) {
+      \$cmd = \$stdinTask.Result
+      if (\$null -eq \$cmd -or \$cmd -eq '__W2W_QUIT__') {
+        break
+      }
+      if (\$cmd.Length -gt 0) {
+        try { \$port.WriteLine(\$cmd) } catch {
+          [Console]::Error.WriteLine("WRITE_ERR: \$_")
+          [Console]::Error.Flush()
+        }
+      }
+      \$stdinTask = [Console]::In.ReadLineAsync()
+    }
+    Start-Sleep -Milliseconds 25
+  }
+  if (\$buf.Length -gt 0) {
+    [Console]::Out.WriteLine(\$buf.ToString())
+    [Console]::Out.Flush()
+  }
+} catch {
+  [Console]::Error.WriteLine("SERIAL_ERR: \$_")
+  [Console]::Error.Flush()
+  exit 2
+} finally {
+  if (\$port -and \$port.IsOpen) { \$port.Close() }
+  if (\$port) { \$port.Dispose() }
+}
+''';
+
+    try {
+      _activePort = normalizedPort;
+      _activeBaud = safeBaud;
+      _emitSystem('Opening $normalizedPort at $safeBaud baud...');
+
+      final proc = await Process.start(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        mode: ProcessStartMode.normal,
+      );
+      _process = proc;
+
+      _stdoutSub = proc.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen((line) {
+            if (line == '__W2W_OPENED__') {
+              _setConnected(true);
+              _emitSystem(
+                'Connected to $normalizedPort @ $safeBaud baud'
+                '${enableDtrRts ? ' (DTR/RTS ON)' : ' (no auto-reset)'}.',
+              );
+              return;
+            }
+            _emit(SerialLogLine(timestamp: DateTime.now(), text: line));
+          });
+
+      _stderrSub = proc.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen((errLine) {
+            if (errLine.trim().isEmpty) return;
+            _emitSystem(errLine, isError: true);
+          });
+
+      unawaited(
+        proc.exitCode.then((code) {
+          if (_process == proc) {
+            _process = null;
+            final wasOpen = _connected;
+            _setConnected(false);
+            if (wasOpen || code != 0) {
+              _emitSystem(
+                code == 0
+                    ? 'Disconnected from $normalizedPort.'
+                    : 'Serial session ended (exit $code). Check cable or close VS Code monitor.',
+                isError: code != 0,
+              );
+            }
+          }
+        }),
+      );
+    } catch (e) {
+      _setConnected(false);
+      _emitSystem('Failed to open serial monitor: $e', isError: true);
+    }
+  }
+
+  Future<void> sendLine(String command) async {
+    final proc = _process;
+    if (proc == null || !_connected) {
+      _emitSystem('Not connected to any COM port.', isError: true);
+      return;
+    }
+    final clean = command.replaceAll('\r', '').replaceAll('\n', '');
+    try {
+      proc.stdin.writeln(clean);
+      await proc.stdin.flush();
+      _emit(
+        SerialLogLine(
+          timestamp: DateTime.now(),
+          text: '> ${maskOutgoingCommand(clean)}',
+          isTx: true,
+        ),
+      );
+    } catch (e) {
+      _emitSystem('Send failed: $e', isError: true);
+    }
+  }
+
+  Future<void> disconnect() async {
+    final proc = _process;
+    _process = null;
+    if (proc != null) {
+      try {
+        proc.stdin.writeln('__W2W_QUIT__');
+        await proc.stdin.flush();
+      } catch (_) {}
+      try {
+        await proc.exitCode.timeout(const Duration(milliseconds: 500));
+      } catch (_) {
+        proc.kill();
+      }
+    }
+    await _stdoutSub?.cancel();
+    await _stderrSub?.cancel();
+    _stdoutSub = null;
+    _stderrSub = null;
+    final wasConnected = _connected;
+    _setConnected(false);
+    if (wasConnected && _activePort != null) {
+      _emitSystem('Closed $_activePort.');
+    }
+  }
+
+  void _setConnected(bool value) {
+    _connected = value;
+    if (!_stateController.isClosed) {
+      _stateController.add(value);
+    }
+  }
+
+  void _emitSystem(String text, {bool isError = false}) {
+    _emit(
+      SerialLogLine(
+        timestamp: DateTime.now(),
+        text: text,
+        isSystem: true,
+        isError: isError,
+      ),
+    );
+  }
+
+  void _emit(SerialLogLine line) {
+    if (!_lineController.isClosed) {
+      _lineController.add(line);
+    }
+  }
+
+  void dispose() {
+    unawaited(disconnect());
+    _lineController.close();
+    _stateController.close();
+  }
+}
