@@ -1,37 +1,39 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Industrial scientific palette specified for Smart Waste-to-Wealth v4.0.
+/// Eco-scientific palette aligned with the Smart Waste-to-Wealth emblem:
+/// deep forest emerald surfaces, leaf green, aqua teal, and wealth gold.
 class AppColors {
   AppColors._();
 
-  // Dark palette (default)
-  static const Color darkBg = Color(0xFF0B1220);
-  static const Color darkSurface = Color(0xFF141B26);
-  static const Color darkCard = Color(0xFF1B2433);
-  static const Color darkCardElevated = Color(0xFF222E40);
-  static const Color darkBorder = Color(0xFF2A364B);
-  static const Color darkText = Color(0xFFF1F5F9);
-  static const Color darkTextMuted = Color(0xFF94A3B8);
+  // Dark palette (default) — deep forest emerald
+  static const Color darkBg = Color(0xFF071410);
+  static const Color darkSurface = Color(0xFF0D1F19);
+  static const Color darkCard = Color(0xFF132B22);
+  static const Color darkCardElevated = Color(0xFF1A382D);
+  static const Color darkBorder = Color(0xFF254D3E);
+  static const Color darkText = Color(0xFFECFDF5);
+  static const Color darkTextMuted = Color(0xFF94B8AB);
 
-  // Accents & semantic states
-  static const Color teal = Color(0xFF14B8A6);
-  static const Color cyan = Color(0xFF22D3EE);
+  // Accents & semantic states (emerald / aqua / gold)
+  static const Color teal = Color(0xFF16A34A);
+  static const Color cyan = Color(0xFF2DD4BF);
+  static const Color gold = Color(0xFFFACC15);
   static const Color running = Color(0xFF22C55E);
   static const Color warning = Color(0xFFF59E0B);
   static const Color emergency = Color(0xFFEF4444);
   static const Color emergencyDark = Color(0xFFDC2626);
   static const Color info = Color(0xFF38BDF8);
 
-  // Light palette
-  static const Color lightBg = Color(0xFFF1F5F9);
+  // Light palette — fresh botanical mint-white
+  static const Color lightBg = Color(0xFFF0F9F4);
   static const Color lightSurface = Color(0xFFFFFFFF);
   static const Color lightCard = Color(0xFFFFFFFF);
-  static const Color lightCardSubtle = Color(0xFFF8FAFC);
-  static const Color lightBorder = Color(0xFFDBE4EE);
-  static const Color lightText = Color(0xFF0F172A);
-  static const Color lightTextMuted = Color(0xFF475569);
-  static const Color tealDark = Color(0xFF0F766E);
-  static const Color cyanDark = Color(0xFF0E7490);
+  static const Color lightCardSubtle = Color(0xFFF4FBF7);
+  static const Color lightBorder = Color(0xFFCBDED5);
+  static const Color lightText = Color(0xFF062C1E);
+  static const Color lightTextMuted = Color(0xFF3D6656);
+  static const Color tealDark = Color(0xFF065F46);
+  static const Color cyanDark = Color(0xFF0F766E);
 }
 
 class AppSpacing {
@@ -52,10 +54,12 @@ class AppTheme {
 
   static ThemeData dark() {
     const scheme = ColorScheme.dark(
-      primary: AppColors.teal,
-      onPrimary: Color(0xFF042F2E),
+      primary: AppColors.running,
+      onPrimary: Color(0xFF052E16),
       secondary: AppColors.cyan,
-      onSecondary: Color(0xFF083344),
+      onSecondary: Color(0xFF042F2E),
+      tertiary: AppColors.gold,
+      onTertiary: Color(0xFF422006),
       surface: AppColors.darkSurface,
       onSurface: AppColors.darkText,
       surfaceContainerHighest: AppColors.darkCardElevated,
@@ -88,7 +92,7 @@ class AppTheme {
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: AppColors.darkSurface,
-        indicatorColor: AppColors.teal.withValues(alpha: 0.22),
+        indicatorColor: AppColors.running.withValues(alpha: 0.22),
         selectedIconTheme: const IconThemeData(color: AppColors.cyan),
         selectedLabelTextStyle: const TextStyle(
           color: AppColors.darkText,
@@ -106,7 +110,7 @@ class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: AppColors.darkSurface,
-        indicatorColor: AppColors.teal.withValues(alpha: 0.24),
+        indicatorColor: AppColors.running.withValues(alpha: 0.24),
         elevation: 0,
         surfaceTintColor: Colors.transparent,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
@@ -143,10 +147,10 @@ class AppTheme {
         ),
       ),
       sliderTheme: SliderThemeData(
-        activeTrackColor: AppColors.teal,
-        thumbColor: AppColors.cyan,
+        activeTrackColor: AppColors.running,
+        thumbColor: AppColors.gold,
         inactiveTrackColor: AppColors.darkBorder,
-        overlayColor: AppColors.cyan.withValues(alpha: 0.16),
+        overlayColor: AppColors.gold.withValues(alpha: 0.16),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
@@ -171,6 +175,8 @@ class AppTheme {
       onPrimary: Colors.white,
       secondary: AppColors.cyanDark,
       onSecondary: Colors.white,
+      tertiary: Color(0xFFCA8A04),
+      onTertiary: Colors.white,
       surface: AppColors.lightSurface,
       onSurface: AppColors.lightText,
       surfaceContainerHighest: AppColors.lightBg,
@@ -242,7 +248,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-          borderSide: const BorderSide(color: AppColors.cyanDark, width: 1.5),
+          borderSide: const BorderSide(color: AppColors.tealDark, width: 1.5),
         ),
       ),
       sliderTheme: SliderThemeData(

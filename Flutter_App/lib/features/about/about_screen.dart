@@ -97,11 +97,11 @@ class AboutScreen extends ConsumerWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: isDark
-                  ? const [Color(0xFF10203A), Color(0xFF0D2D32)]
-                  : const [Color(0xFFE6FFFA), Color(0xFFE0F2FE)],
+                  ? const [Color(0xFF0A2E20), Color(0xFF0C343A)]
+                  : const [Color(0xFFDCFCE7), Color(0xFFCCFBF1)],
             ),
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.teal.withValues(alpha: 0.45)),
+            border: Border.all(color: AppColors.running.withValues(alpha: 0.45)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,23 +109,28 @@ class AboutScreen extends ConsumerWidget {
               Row(
                 children: [
                   Container(
-                    width: 64,
-                    height: 64,
-                    padding: const EdgeInsets.all(6),
+                    width: 72,
+                    height: 72,
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
+                      shape: BoxShape.circle,
                       border: Border.all(
-                        color: AppColors.teal.withValues(alpha: 0.6),
+                        color: AppColors.gold.withValues(alpha: 0.8),
+                        width: 2,
                       ),
                     ),
-                    child: Image.asset(
-                      AppConfig.logoAssetPath,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, _, _) => const Icon(
-                        Icons.eco_rounded,
-                        color: AppColors.tealDark,
-                        size: 32,
+                    child: ClipOval(
+                      child: Image.asset(
+                        AppConfig.emblemAssetPath,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Image.asset(
+                          AppConfig.logoAssetPath,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.eco_rounded,
+                            color: AppColors.tealDark,
+                            size: 32,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -136,7 +141,7 @@ class AboutScreen extends ConsumerWidget {
                       children: [
                         const StatusPill(
                           label: 'SCIENCE EXHIBITION MODEL',
-                          color: AppColors.teal,
+                          color: AppColors.gold,
                           compact: true,
                         ),
                         const SizedBox(height: 6),
@@ -247,49 +252,87 @@ class AboutScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 16),
 
-        // Model Photograph Placeholder
+        // Team & Exhibition Model Showcase
         SectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SectionHeader(
-                title: 'Exhibition Model Showcase',
-                subtitle: 'Five-stage waste valorization hardware prototype',
+                title: 'Exhibition Model & Team Showcase',
+                subtitle: 'Five-stage waste valorization hardware prototype — tap photo to enlarge',
                 icon: Icons.photo_camera_outlined,
                 accent: AppColors.cyan,
               ),
               const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                height: 160,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: AppColors.teal.withValues(alpha: 0.35),
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (ctx) => Dialog(
+                    insetPadding: const EdgeInsets.all(16),
+                    child: Stack(
+                      alignment: Alignment.topRight,
+                      children: [
+                        InteractiveViewer(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: Image.asset(
+                              AppConfig.teamGroupPhotoPath,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                        IconButton.filledTonal(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.precision_manufacturing_outlined,
-                      size: 42,
-                      color: AppColors.cyan.withValues(alpha: 0.8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: Image.asset(
+                      AppConfig.teamGroupPhotoPath,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Container(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest
+                            .withValues(alpha: 0.5),
+                        child: const Center(
+                          child: Text('Group photograph unavailable'),
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Model Photograph Placeholder',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Stages 1–5 • ESP32 • MQ-2 • DHT11 • 1.3" OLED',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+                  ),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: Image.asset(
+                      AppConfig.logoAssetPath,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.school_rounded,
+                        size: 18,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    'LCIT College of Commerce & Science • Dept. of Chemistry',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
               ),
             ],
           ),

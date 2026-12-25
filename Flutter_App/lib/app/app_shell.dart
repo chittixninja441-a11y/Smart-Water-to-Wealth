@@ -167,20 +167,28 @@ class AppShell extends ConsumerWidget {
             children: [
               if (!useRail && !(compactBar && largeText)) ...[
                 Container(
-                  width: isShort ? 26 : 30,
-                  height: isShort ? 26 : 30,
-                  padding: const EdgeInsets.all(2),
+                  width: isShort ? 26 : 32,
+                  height: isShort ? 26 : 32,
                   decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: AppColors.gold.withValues(alpha: 0.6),
+                      width: 1.2,
+                    ),
                   ),
-                  child: Image.asset(
-                    AppConfig.logoAssetPath,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Icon(
-                      Icons.eco_rounded,
-                      size: 16,
-                      color: AppColors.tealDark,
+                  child: ClipOval(
+                    child: Image.asset(
+                      AppConfig.emblemAssetPath,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Image.asset(
+                        AppConfig.logoAssetPath,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Icon(
+                          Icons.eco_rounded,
+                          size: 16,
+                          color: AppColors.tealDark,
+                        ),
+                      ),
                     ),
                   ),
                 ),

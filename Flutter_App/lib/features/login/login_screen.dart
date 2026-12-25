@@ -237,11 +237,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: isDark
-              ? const [Color(0xFF10203A), Color(0xFF0D2D32)]
-              : const [Color(0xFFE6FFFA), Color(0xFFE0F2FE)],
+              ? const [Color(0xFF0A2E20), Color(0xFF0C343A)]
+              : const [Color(0xFFDCFCE7), Color(0xFFCCFBF1)],
         ),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.teal.withValues(alpha: 0.4)),
+        border: Border.all(color: AppColors.running.withValues(alpha: 0.45)),
       ),
       child: Column(
         crossAxisAlignment: compact
@@ -252,23 +252,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
             children: [
               Container(
-                width: compact ? 44 : 60,
-                height: compact ? 44 : 60,
-                padding: const EdgeInsets.all(5),
+                width: compact ? 52 : 76,
+                height: compact ? 52 : 76,
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
+                  shape: BoxShape.circle,
                   border: Border.all(
-                    color: AppColors.teal.withValues(alpha: 0.5),
+                    color: AppColors.gold.withValues(alpha: 0.75),
+                    width: 2,
                   ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.running.withValues(alpha: 0.25),
+                      blurRadius: 14,
+                    ),
+                  ],
                 ),
-                child: Image.asset(
-                  AppConfig.logoAssetPath,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.eco_rounded,
-                    color: AppColors.tealDark,
-                    size: 28,
+                child: ClipOval(
+                  child: Image.asset(
+                    AppConfig.emblemAssetPath,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Image.asset(
+                      AppConfig.logoAssetPath,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const Icon(
+                        Icons.eco_rounded,
+                        color: AppColors.tealDark,
+                        size: 28,
+                      ),
+                    ),
                   ),
                 ),
               ),

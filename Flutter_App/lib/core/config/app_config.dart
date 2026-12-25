@@ -16,6 +16,8 @@ class AppConfig {
   static const String departmentName = 'Department of Chemistry';
   static const String courseSemester = 'M.Sc. Chemistry — 3rd Semester';
   static const String logoAssetPath = 'assets/images/lcit_logo.png';
+  static const String emblemAssetPath = 'assets/images/app_emblem.png';
+  static const String teamGroupPhotoPath = 'assets/images/team_group.jpg';
 
   static const List<String> defaultTeamMembers = [
     'Siddhika Tiwari',
