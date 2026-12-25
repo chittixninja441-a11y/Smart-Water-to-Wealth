@@ -35,6 +35,8 @@ bool SafetyManager::beginBootCheck(uint64_t nowEpochMs, SharedState& shared) {
     alerts_[i] = AlertRecord{};
     alerts_[i].type = static_cast<AlertType>(i);
   }
+  historyHead_ = 0;
+  historyCount_ = 0;
 
   bool abnormal = false;
   esp_reset_reason_t r = esp_reset_reason();
@@ -89,6 +91,7 @@ void SafetyManager::raiseOrUpdateAlert(AlertType type, AlertLevel level,
     a.clearedAt = 0;
     shared.markAlertDirty(type);
     shared.pushAlertLogEvent(a);
+    recordHistory(a);
   }
 }
 
@@ -100,6 +103,15 @@ void SafetyManager::clearAlert(AlertType type, uint64_t nowEpochMs,
   a.clearedAt = nowEpochMs;
   shared.markAlertDirty(type);
   shared.pushAlertLogEvent(a);
+  recordHistory(a);
+}
+
+void SafetyManager::recordHistory(const AlertRecord& rec) {
+  history_[historyHead_] = rec;
+  historyHead_ = (historyHead_ + 1) % kLocalAlertHistoryCap;
+  if (historyCount_ < kLocalAlertHistoryCap) {
+    ++historyCount_;
+  }
 }
 
 SafetyEvents SafetyManager::evaluate(bool gasAlarm, bool tempAlarm,
@@ -161,6 +173,11 @@ SafetyEvents SafetyManager::evaluate(bool gasAlarm, bool tempAlarm,
                        static_cast<float>(settings.failsafeTimeoutS),
                        nowEpochMs, shared);
     shared.markReportedDirty();
+  } else if (!logic_.isFailsafeActive() &&
+             alerts_[static_cast<size_t>(AlertType::FAILSAFE)].active) {
+    // Clear active alert on communication recovery; record remains in history
+    // and outputs are NEVER restarted automatically.
+    clearAlert(AlertType::FAILSAFE, nowEpochMs, shared);
   }
 
   return ev;
@@ -171,6 +188,18 @@ void SafetyManager::copyAlertsTo(
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
     dst[i] = alerts_[i];
   }
+}
+
+size_t SafetyManager::copyAlertHistoryTo(AlertRecord* dst,
+                                         size_t maxCount) const {
+  if (!dst || maxCount == 0) return 0;
+  const size_t n = historyCount_ < maxCount ? historyCount_ : maxCount;
+  for (size_t i = 0; i < n; ++i) {
+    const size_t idx =
+        (historyHead_ + kLocalAlertHistoryCap - 1 - i) % kLocalAlertHistoryCap;
+    dst[i] = history_[idx];
+  }
+  return n;
 }
 
 }  // namespace w2w

@@ -30,7 +30,8 @@ bool parseUint64Strict(const char* s, uint64_t& out) {
   return true;
 }
 
-void writeStatusPayload(const TelemetrySnapshot& s, JsonObject root) {
+void writeStatusPayload(const TelemetrySnapshot& s,
+                        const SafetyManager& safety, JsonObject root) {
   JsonObject tel = root["telemetry"].to<JsonObject>();
   tel["seq"] = s.seq;
   tel["ts"] = s.ts;
@@ -143,6 +144,20 @@ void writeStatusPayload(const TelemetrySnapshot& s, JsonObject root) {
       a["since"] = s.alerts[i].since;
       a["clearedAt"] = s.alerts[i].clearedAt;
     }
+  }
+
+  JsonArray alertLog = root["alertLog"].to<JsonArray>();
+  static AlertRecord hist[20];
+  const size_t histCount = safety.copyAlertHistoryTo(hist, 20);
+  for (size_t i = 0; i < histCount; ++i) {
+    JsonObject a = alertLog.add<JsonObject>();
+    a["type"] = toString(hist[i].type);
+    a["active"] = hist[i].active;
+    a["level"] = toString(hist[i].level);
+    a["message"] = hist[i].message;
+    a["value"] = serialized(String(hist[i].value, 1));
+    a["since"] = hist[i].since;
+    a["clearedAt"] = hist[i].clearedAt;
   }
 
   JsonObject hb = root["heartbeat"].to<JsonObject>();
@@ -432,7 +447,7 @@ void LocalServer::onStatus() {
   static TelemetrySnapshot snap;
   deps_.shared->readInto(snap);
   JsonDocument doc;
-  writeStatusPayload(snap, doc.to<JsonObject>());
+  writeStatusPayload(snap, *deps_.safety, doc.to<JsonObject>());
   String out;
   serializeJson(doc, out);
   sendJson(200, out);

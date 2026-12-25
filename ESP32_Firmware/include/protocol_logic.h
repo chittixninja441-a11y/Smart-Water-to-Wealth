@@ -171,6 +171,7 @@ struct SafetyEvents {
   bool gasAlarmChanged = false;
   bool tempAlarmChanged = false;
   bool failsafeTriggered = false;
+  bool failsafeCleared = false;
   EmergencyCause newCause = EmergencyCause::NONE;
   char reason[84] = "";
 };
@@ -207,6 +208,7 @@ class SafetyLogic {
   bool lastGasAlarm_ = false;
   bool lastTempAlarm_ = false;
   bool failsafeActive_ = false;
+  bool lastFailsafeActive_ = false;
   uint32_t lastCommMonoMs_ = 0;
   bool commSeenOnce_ = false;
 };

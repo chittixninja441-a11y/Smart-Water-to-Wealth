@@ -577,6 +577,7 @@ void SafetyLogic::reset() {
   lastGasAlarm_ = false;
   lastTempAlarm_ = false;
   failsafeActive_ = false;
+  lastFailsafeActive_ = false;
   lastCommMonoMs_ = 0;
   commSeenOnce_ = false;
 }
@@ -701,6 +702,11 @@ SafetyEvents SafetyLogic::evaluate(bool gasAlarm, bool tempAlarm, bool gasFault,
       }
     }
   }
+
+  if (lastFailsafeActive_ && !failsafeActive_) {
+    ev.failsafeCleared = true;
+  }
+  lastFailsafeActive_ = failsafeActive_;
 
   return ev;
 }

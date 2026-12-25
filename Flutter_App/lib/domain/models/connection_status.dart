@@ -41,6 +41,44 @@ class ConnectionStatus {
 
   bool get isLive => state.isLive;
 
+  /// Plain-language single status headline for the Home screen.
+  String primaryHeadline([DateTime? now]) {
+    final ref = now ?? DateTime.now();
+    final ageS = lastHeartbeatChangeAt == null
+        ? null
+        : math.max(0, ref.difference(lastHeartbeatChangeAt!).inSeconds);
+    final syncedText = ageS == null
+        ? null
+        : (ageS == 0 ? 'just now' : '${ageS}s ago');
+
+    switch (state) {
+      case LivenessState.cloudConnected:
+        return syncedText == null
+            ? 'Online - synced'
+            : 'Online - synced $syncedText';
+      case LivenessState.localConnected:
+        return syncedText == null
+            ? 'Online (Wi-Fi) - synced'
+            : 'Online (Wi-Fi) - synced $syncedText';
+      case LivenessState.reconnecting:
+        return 'Offline - reconnecting to ESP32';
+      case LivenessState.staleTelemetry:
+        return ageS == null
+            ? 'Delayed - waiting for fresh update'
+            : 'Delayed - last update ${ageS}s ago';
+      case LivenessState.deviceOffline:
+        return ageS == null
+            ? 'Offline - no response from ESP32'
+            : 'Offline - no update for ${ageS}s';
+      case LivenessState.authFailed:
+        return 'Offline - sign-in or pairing failed';
+      case LivenessState.lastKnownCached:
+        return 'Offline - waiting for first live update';
+      case LivenessState.unconfigured:
+        return 'Offline - not signed in or paired';
+    }
+  }
+
   static const ConnectionStatus initial = ConnectionStatus(
     state: LivenessState.lastKnownCached,
     activePath: 'none',

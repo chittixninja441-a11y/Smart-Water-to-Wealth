@@ -443,10 +443,13 @@ void testFailsafe() {
   auto e2 = safety.evaluate(false, false, false, false, 31000, 0, set);
   EXPECT_TRUE(e2.failsafeTriggered && e2.triggerShutdownAll, "ALL_OFF failsafe triggered");
 
-  // Recovery clears active flag but NEVER triggers restart
+  // Recovery clears active flag, emits failsafeCleared, and NEVER triggers restart
   safety.markCloudActivity(35000);
   auto e3 = safety.evaluate(false, false, false, false, 35500, 0, set);
-  EXPECT_TRUE(!safety.isFailsafeActive() && !e3.failsafeTriggered, "recovered cleanly without restart");
+  EXPECT_TRUE(!safety.isFailsafeActive() && !e3.failsafeTriggered &&
+                  e3.failsafeCleared && !e3.triggerShutdownAll &&
+                  !e3.triggerShutdownMotors,
+              "recovered cleanly with failsafeCleared and without restart");
 
   // MOTORS_OFF failsafe mode
   set.failsafeAction = FailsafeAction::MOTORS_OFF;

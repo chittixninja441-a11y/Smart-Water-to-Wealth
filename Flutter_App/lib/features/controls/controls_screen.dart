@@ -29,6 +29,9 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
     final canControl = role.canControl && snap.isLive;
     final locked = snap.isEmergencyLatched || snap.reportedState.hasSafetyLock;
     final powerVerified = snap.reportedState.powerBudgetVerified;
+    final gasFault =
+        (snap.telemetry?.gas.isFault == true) ||
+        snap.activeAlerts.any((a) => a.active && a.type == 'GAS_SENSOR_FAULT');
     final allOnBusy =
         inFlight.contains(ProtocolActions.allOn) ||
         snap.isActionPending(ProtocolActions.allOn);
@@ -111,7 +114,7 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
             children: [
               const SectionHeader(
                 title: 'Master Stage Controls',
-                subtitle: 'ESP32 never auto-reconciles to desiredState; every action sends a fresh command with TTL.',
+                subtitle: 'Each button sends a fresh request to the ESP32. Outputs stay off after a restart until you turn them ON.',
                 icon: Icons.tune_rounded,
                 accent: AppColors.cyan,
               ),
@@ -291,10 +294,13 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                                 : 'ON')
                           : 'OFF'));
 
+          final stageGasFault = n == 2 && gasFault;
           final reportedLabel = !stage.switchable
-              ? (snap.reportedState.stage2.monitoring
-                    ? 'Active (MQ-2)'
-                    : 'Unavailable')
+              ? (stageGasFault
+                    ? 'Sensor fault: gas protection NOT working'
+                    : (snap.reportedState.stage2.monitoring
+                          ? 'Active (MQ-2)'
+                          : 'Unavailable'))
               : (!snap.isLive
                     ? 'Unknown (not live)'
                     : (reportedOn
@@ -306,9 +312,11 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: SectionCard(
-              borderColor: (stage.switchable && snap.isLive && reportedOn)
-                  ? AppColors.running.withValues(alpha: 0.5)
-                  : null,
+              borderColor: stageGasFault
+                  ? AppColors.emergency.withValues(alpha: 0.7)
+                  : ((stage.switchable && snap.isLive && reportedOn)
+                        ? AppColors.running.withValues(alpha: 0.5)
+                        : null),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -339,7 +347,7 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                           children: [
                             Text(
                               'Stage $n — ${stage.title}',
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
@@ -389,9 +397,11 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                                 ),
                         )
                       else
-                        const StatusPill(
-                          label: 'Monitoring',
-                          color: AppColors.cyan,
+                        StatusPill(
+                          label: stageGasFault ? 'FAULT' : 'Monitoring',
+                          color: stageGasFault
+                              ? AppColors.emergency
+                              : AppColors.cyan,
                           compact: true,
                         ),
                     ],
@@ -416,10 +426,11 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                         _StateRow(
                           label: 'ESP32 output (reported)',
                           value: reportedLabel,
-                          valueColor:
-                              (stage.switchable && snap.isLive && reportedOn)
-                              ? AppColors.running
-                              : null,
+                          valueColor: stageGasFault
+                              ? AppColors.emergency
+                              : ((stage.switchable && snap.isLive && reportedOn)
+                                    ? AppColors.running
+                                    : null),
                         ),
                         const SizedBox(height: 4),
                         const _StateRow(

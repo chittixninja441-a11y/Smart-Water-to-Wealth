@@ -244,7 +244,7 @@ counter) and retries once.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/info` (unsigned) | – | deviceId, fw, name, paired count, mode |
-| GET | `/api/status` | – | `{telemetry, reportedState, settings, display, emergency, alerts:[...], heartbeat}` same shapes as §2 |
+| GET | `/api/status` | – | `{telemetry, reportedState, settings, display, emergency, alerts:[...], alertLog:[...], heartbeat}` same shapes as §2 (`alertLog`: newest-first ring, up to 20 transitions) |
 | POST | `/api/command` | `{commandId, action, params, ttlMs}` | the acknowledgement object (§2.7) |
 | POST | `/api/wifi` | `{ssid, password}` | `{ok, rebootRequired:true}` (applied after `POST /api/reboot`) |
 | POST | `/api/cloud` | `{apiKey, databaseUrl, email, password, deviceId}` | `{ok}` (stored in NVS; password never returned) |

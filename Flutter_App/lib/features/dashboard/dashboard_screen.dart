@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../core/constants/protocol_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
+import '../../domain/models/connection_status.dart';
 import '../../domain/models/device_snapshot.dart';
 import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/connectivity_banner.dart';
@@ -40,6 +41,16 @@ class DashboardScreen extends ConsumerWidget {
     );
     final tel = snap.telemetry;
     final activeAlerts = snap.unacknowledgedActiveAlerts;
+    final gasFault =
+        (tel?.gas.isFault == true) ||
+        snap.activeAlerts.any((a) => a.active && a.type == 'GAS_SENSOR_FAULT');
+    final headlineColor = switch (snap.connectionStatus.state) {
+      LivenessState.cloudConnected => AppColors.running,
+      LivenessState.localConnected => AppColors.cyan,
+      LivenessState.reconnecting ||
+      LivenessState.staleTelemetry => AppColors.warning,
+      _ => AppColors.emergency,
+    };
     final estopBusy = inFlight.contains(ProtocolActions.emergencyStop);
     final allOffBusy =
         inFlight.contains(ProtocolActions.allOff) ||
@@ -98,15 +109,18 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Five-Stage Process Console',
-                    style: Theme.of(context).textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w900),
+                    snap.connectionStatus.primaryHeadline(),
+                    key: const Key('home_status_headline'),
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      color: headlineColor,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     snap.isLive
                         ? 'Outputs reported active: ${snap.reportedState.activeOutputCount}/4 • Uptime ${formatUptime(snap.heartbeat?.uptimeMs ?? tel?.uptimeMs ?? 0)}'
-                        : 'Live telemetry paused. Connect via Cloud or Local Wi-Fi to control actuators.',
+                        : 'Live control is paused until the ESP32 reconnects.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   if (snap.reportedState.hasSafetyLock) ...[
@@ -201,14 +215,16 @@ class DashboardScreen extends ConsumerWidget {
                   child: _SensorKpiCard(
                     label: 'MQ-2 Gas (raw ADC)',
                     value:
-                        snap.isLive && tel?.gas.raw != null && !tel!.gas.isFault
-                        ? '${tel.gas.raw}'
-                        : (tel?.gas.isFault == true ? 'FAULT' : '--'),
-                    sublabel: tel?.gas.isWarmup == true
-                        ? 'Warming up (${tel!.gas.warmupLeftS}s)'
-                        : 'Not ppm • Thr ${tel?.gas.threshold ?? snap.settings.gasThresholdRaw}',
-                    icon: Icons.air_rounded,
-                    color: tel?.gas.isAlarm == true
+                        snap.isLive && tel?.gas.raw != null && !gasFault
+                        ? '${tel!.gas.raw}'
+                        : (gasFault ? 'FAULT' : '--'),
+                    sublabel: gasFault
+                        ? 'Sensor fault: gas protection NOT working'
+                        : (tel?.gas.isWarmup == true
+                              ? 'Warming up (${tel!.gas.warmupLeftS}s)'
+                              : 'Not ppm • Thr ${tel?.gas.threshold ?? snap.settings.gasThresholdRaw}'),
+                    icon: gasFault ? Icons.error_rounded : Icons.air_rounded,
+                    color: (gasFault || tel?.gas.isAlarm == true)
                         ? AppColors.emergency
                         : (tel?.gas.isWarmup == true
                               ? AppColors.warning
@@ -306,6 +322,7 @@ class DashboardScreen extends ConsumerWidget {
                       reportedOn: on,
                       speed: speed,
                       pending: pending,
+                      gasFault: stage.stageNumber == 2 && gasFault,
                     ),
                   ),
                 );
@@ -588,10 +605,13 @@ class _SensorKpiCard extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             sublabel,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(fontSize: 11),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              fontSize: 11,
+              color: color == AppColors.emergency ? AppColors.emergency : null,
+              fontWeight: color == AppColors.emergency ? FontWeight.w700 : null,
+            ),
           ),
         ],
       ),
@@ -605,6 +625,7 @@ class _StageOverviewCard extends StatelessWidget {
   final bool reportedOn;
   final int speed;
   final bool pending;
+  final bool gasFault;
 
   const _StageOverviewCard({
     required this.stage,
@@ -612,29 +633,36 @@ class _StageOverviewCard extends StatelessWidget {
     required this.reportedOn,
     required this.speed,
     required this.pending,
+    this.gasFault = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final activeColor = !stage.switchable
-        ? AppColors.cyan
-        : (reportedOn ? AppColors.running : AppColors.darkTextMuted);
+    final activeColor = gasFault
+        ? AppColors.emergency
+        : (!stage.switchable
+              ? AppColors.cyan
+              : (reportedOn ? AppColors.running : AppColors.darkTextMuted));
 
-    final stateText = !stage.switchable
-        ? 'Monitoring'
-        : (!isLive
-              ? 'Unknown'
-              : (reportedOn
-                    ? (stage.supportsSpeed
-                          ? 'Output ON ($speed%)'
-                          : 'Output ON')
-                    : 'Output OFF'));
+    final stateText = gasFault
+        ? 'FAULT'
+        : (!stage.switchable
+              ? 'Monitoring'
+              : (!isLive
+                    ? 'Unknown'
+                    : (reportedOn
+                          ? (stage.supportsSpeed
+                                ? 'Output ON ($speed%)'
+                                : 'Output ON')
+                          : 'Output OFF')));
 
     return SectionCard(
       padding: const EdgeInsets.all(14),
-      borderColor: (isLive && reportedOn && stage.switchable)
-          ? AppColors.running.withValues(alpha: 0.55)
-          : null,
+      borderColor: gasFault
+          ? AppColors.emergency.withValues(alpha: 0.7)
+          : ((isLive && reportedOn && stage.switchable)
+                ? AppColors.running.withValues(alpha: 0.55)
+                : null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -672,16 +700,21 @@ class _StageOverviewCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             stage.title,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
           ),
           const SizedBox(height: 2),
           Text(
-            stage.actuatorLabel,
-            maxLines: 1,
+            gasFault
+                ? 'Sensor fault: gas protection NOT working'
+                : stage.actuatorLabel,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: gasFault ? AppColors.emergency : null,
+              fontWeight: gasFault ? FontWeight.w700 : null,
+            ),
           ),
         ],
       ),

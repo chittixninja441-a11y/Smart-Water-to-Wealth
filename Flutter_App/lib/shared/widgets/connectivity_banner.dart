@@ -73,7 +73,7 @@ class ConnectivityChip extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  pill,
+                  Flexible(child: pill),
                   if (!compact) ...[
                     const SizedBox(width: 2),
                     Icon(Icons.arrow_drop_down_rounded, size: 18, color: color),

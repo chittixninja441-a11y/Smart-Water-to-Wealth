@@ -210,6 +210,17 @@ class _AlertCard extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
+                if (alert.active && alert.type.toUpperCase() == 'GAS_SENSOR_FAULT') ...[
+                  const Text(
+                    'Sensor fault: gas protection NOT working',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.emergency,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
                 Text(
                   alert.message.isEmpty ? '—' : alert.message,
                   style: const TextStyle(fontSize: 12.5),

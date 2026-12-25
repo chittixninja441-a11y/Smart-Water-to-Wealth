@@ -7,6 +7,7 @@ import '../../core/utils/result.dart';
 import '../../domain/models/alert_item.dart';
 import '../../domain/models/command_ack.dart';
 import '../../domain/models/connection_status.dart';
+import '../../domain/models/desired_state.dart';
 import '../../domain/models/device_command.dart';
 import '../../domain/models/device_settings.dart';
 import '../../domain/models/device_snapshot.dart';
@@ -34,6 +35,7 @@ class LocalDeviceRepository implements DeviceRepository {
 
   Timer? _pollTimer;
   DeviceSnapshot _snapshot = const DeviceSnapshot();
+  DesiredState _desiredState = const DesiredState();
   bool _started = false;
   int _lifecycleGen = 0;
   bool _polling = false;
@@ -178,6 +180,19 @@ class LocalDeviceRepository implements DeviceRepository {
       }
     }
 
+    if (map['alertLog'] is List) {
+      final logs = <AlertItem>[];
+      for (final raw in map['alertLog'] as List) {
+        if (raw is Map) {
+          logs.add(AlertItem.fromJson(asStringMap(raw)));
+        }
+      }
+      logs.sort((a, b) => b.sinceMs.compareTo(a.sinceMs));
+      _snapshot = _snapshot.copyWith(
+        alertLog: logs.length > 50 ? logs.sublist(0, 50) : logs,
+      );
+    }
+
     if (_snapshot.meta == null) {
       _snapshot = _snapshot.copyWith(
         meta: DeviceMeta(
@@ -213,6 +228,9 @@ class LocalDeviceRepository implements DeviceRepository {
       createdAtEstimateMs: DateTime.now().toUtc().millisecondsSinceEpoch,
     );
 
+    _recordDesiredState(command);
+    if (!_controller.isClosed) _emit();
+
     final res = await lanClient.sendCommand(pairedDevice, command);
     switch (res) {
       case Ok(:final value):
@@ -237,6 +255,89 @@ class LocalDeviceRepository implements DeviceRepository {
         _emit();
         return ack;
     }
+  }
+
+  void _recordDesiredState(DeviceCommand command) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    var s1 = _desiredState.stage1;
+    var s3 = _desiredState.stage3;
+    var s4 = _desiredState.stage4;
+    var s5 = _desiredState.stage5;
+
+    switch (command.action) {
+      case ProtocolActions.stageSet:
+        final stage = asInt(command.params['stage']);
+        final hasOn = command.params.containsKey('on');
+        final hasSpeed = command.params.containsKey('speed');
+        if (stage == 1) {
+          s1 = DesiredStage(
+            on: hasOn ? asBool(command.params['on']) : s1.on,
+            speed: hasSpeed
+                ? asInt(command.params['speed']).clamp(0, 100)
+                : (s1.speed ?? _snapshot.reportedState.stage1.speed),
+          );
+        } else if (stage == 3) {
+          s3 = DesiredStage(on: hasOn ? asBool(command.params['on']) : s3.on);
+        } else if (stage == 4) {
+          s4 = DesiredStage(
+            on: hasOn ? asBool(command.params['on']) : s4.on,
+            speed: hasSpeed
+                ? asInt(command.params['speed']).clamp(0, 100)
+                : (s4.speed ?? _snapshot.reportedState.stage4.speed),
+          );
+        } else if (stage == 5) {
+          s5 = DesiredStage(on: hasOn ? asBool(command.params['on']) : s5.on);
+        }
+      case ProtocolActions.setSpeed:
+        final stage = asInt(command.params['stage']);
+        final speed = asInt(command.params['speed']).clamp(0, 100);
+        if (stage == 1) {
+          s1 = DesiredStage(
+            on: s1.on ?? _snapshot.reportedState.stage1.on,
+            speed: speed,
+          );
+        } else if (stage == 4) {
+          s4 = DesiredStage(
+            on: s4.on ?? _snapshot.reportedState.stage4.on,
+            speed: speed,
+          );
+        }
+      case ProtocolActions.allOn:
+        s1 = DesiredStage(
+          on: true,
+          speed: s1.speed ?? _snapshot.reportedState.stage1.speed,
+        );
+        s3 = const DesiredStage(on: true);
+        s4 = DesiredStage(
+          on: true,
+          speed: s4.speed ?? _snapshot.reportedState.stage4.speed,
+        );
+        s5 = const DesiredStage(on: true);
+      case ProtocolActions.allOff:
+      case ProtocolActions.emergencyStop:
+        s1 = DesiredStage(
+          on: false,
+          speed: s1.speed ?? _snapshot.reportedState.stage1.speed,
+        );
+        s3 = const DesiredStage(on: false);
+        s4 = DesiredStage(
+          on: false,
+          speed: s4.speed ?? _snapshot.reportedState.stage4.speed,
+        );
+        s5 = const DesiredStage(on: false);
+      default:
+        return;
+    }
+
+    _desiredState = DesiredState(
+      stage1: s1,
+      stage3: s3,
+      stage4: s4,
+      stage5: s5,
+      by: pairedDevice.pairId,
+      atMs: nowMs,
+      commandId: command.commandId,
+    );
   }
 
   void addBytes(int delta) {
@@ -285,6 +386,7 @@ class LocalDeviceRepository implements DeviceRepository {
       ..sort((a, b) => b.sinceMs.compareTo(a.sinceMs));
 
     _snapshot = _snapshot.copyWith(
+      desiredState: _desiredState,
       history: List.unmodifiable(_history),
       activeAlerts: merged,
       acks: Map.unmodifiable(_acks),

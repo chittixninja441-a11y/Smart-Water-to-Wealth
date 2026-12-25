@@ -27,12 +27,20 @@ class SafetyManager {
     return alerts_[static_cast<size_t>(type)];
   }
   void copyAlertsTo(AlertRecord dst[static_cast<size_t>(AlertType::COUNT)]) const;
+  // Copies recent alert transitions (newest first) for Local LAN /api/status.
+  size_t copyAlertHistoryTo(AlertRecord* dst, size_t maxCount) const;
 
   const char* resetReasonStr() const { return resetReasonStr_; }
 
  private:
+  static constexpr size_t kLocalAlertHistoryCap = 20;
+  void recordHistory(const AlertRecord& rec);
+
   SafetyLogic logic_;
   AlertRecord alerts_[static_cast<size_t>(AlertType::COUNT)]{};
+  AlertRecord history_[kLocalAlertHistoryCap]{};
+  size_t historyHead_ = 0;
+  size_t historyCount_ = 0;
   const char* resetReasonStr_ = "UNKNOWN";
   bool stabilityCleared_ = false;
   uint32_t lastRecordedUptimeS_ = 0;

@@ -159,12 +159,13 @@ class AppShell extends ConsumerWidget {
         final extendRail = constraints.maxWidth >= 1060;
         final isShort = constraints.maxHeight < 430;
         final compactBar = constraints.maxWidth < 420;
+        final largeText = MediaQuery.textScalerOf(context).scale(14) > 16.5;
 
         final topBar = AppBar(
           toolbarHeight: isShort ? 44 : 56,
           title: Row(
             children: [
-              if (!useRail) ...[
+              if (!useRail && !(compactBar && largeText)) ...[
                 Container(
                   width: isShort ? 26 : 30,
                   height: isShort ? 26 : 30,
@@ -201,13 +202,16 @@ class AppShell extends ConsumerWidget {
           actions: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: ConnectivityChip(
-                status: snap.connectionStatus,
-                compact: compactBar || isShort,
-                onTap: () => showConnectivityModeSheet(
-                  context,
-                  ref,
-                  onOpenSettings: () => goTo(6),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: compactBar ? 116 : 220),
+                child: ConnectivityChip(
+                  status: snap.connectionStatus,
+                  compact: compactBar || isShort,
+                  onTap: () => showConnectivityModeSheet(
+                    context,
+                    ref,
+                    onOpenSettings: () => goTo(6),
+                  ),
                 ),
               ),
             ),
