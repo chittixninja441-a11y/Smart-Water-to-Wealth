@@ -7,7 +7,8 @@ enum DisplayMode {
   developer('DEVELOPER', 'Developer'),
   telemetry('TELEMETRY', 'Telemetry'),
   custom('CUSTOM', 'Custom Text'),
-  alerts('ALERTS', 'Alerts');
+  alerts('ALERTS', 'Alerts'),
+  team('TEAM', 'Team');
 
   final String wireValue;
   final String label;
@@ -25,6 +26,8 @@ enum DisplayMode {
         return DisplayMode.custom;
       case 'ALERTS':
         return DisplayMode.alerts;
+      case 'TEAM':
+        return DisplayMode.team;
       case 'AUTO':
       default:
         return DisplayMode.auto;

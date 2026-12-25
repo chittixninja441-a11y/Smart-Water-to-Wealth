@@ -651,6 +651,7 @@ test('telemetry history slot pattern, alert log slot pattern, alert type whiteli
   await assertFails(set(ref(devDb, `${base}/alerts/extra`), { a: 1 }));
 
   // Display, settings, reportedState, emergency, heartbeat, ack bounds
+  await assertSucceeds(set(ref(devDb, `${base}/display`), validDisplay({ mode: 'TEAM', text: '' })));
   await assertFails(set(ref(devDb, `${base}/display`), validDisplay({ text: 'A'.repeat(64) })));
   await assertFails(set(ref(devDb, `${base}/display`), validDisplay({ durationS: 3601 })));
   await assertFails(set(ref(devDb, `${base}/display`), validDisplay({ mode: 'INVALID' })));

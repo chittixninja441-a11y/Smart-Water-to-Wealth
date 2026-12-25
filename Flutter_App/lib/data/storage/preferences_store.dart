@@ -66,7 +66,26 @@ class PreferencesStore {
 
   static Future<PreferencesStore> open() async {
     final prefs = await SharedPreferences.getInstance();
-    return PreferencesStore(prefs);
+    final store = PreferencesStore(prefs);
+    await store._migrateLegacyTeamIfNeeded();
+    return store;
+  }
+
+  Future<void> _migrateLegacyTeamIfNeeded() async {
+    final raw = _prefs.getString(_kTeamMembers);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        final parsed = decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (AppConfig.isLegacyDefaultTeamList(parsed)) {
+          await saveTeamMembers(AppConfig.defaultTeamMembers);
+        }
+      }
+    } catch (_) {}
   }
 
   AppPreferences load() {
@@ -92,7 +111,11 @@ class PreferencesStore {
               .map((e) => e.toString().trim())
               .where((e) => e.isNotEmpty)
               .toList();
-          if (parsed.isNotEmpty) team = parsed;
+          if (parsed.isNotEmpty) {
+            team = AppConfig.isLegacyDefaultTeamList(parsed)
+                ? AppConfig.defaultTeamMembers
+                : parsed;
+          }
         }
       } catch (_) {}
     }

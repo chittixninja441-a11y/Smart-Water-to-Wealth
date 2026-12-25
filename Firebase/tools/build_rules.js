@@ -203,7 +203,7 @@ const rules = {
         }), { '.write': isDevice }),
 
         display: Object.assign(obj({
-          mode: oneOf(['AUTO', 'LOGO', 'DEVELOPER', 'TELEMETRY', 'CUSTOM', 'ALERTS']),
+          mode: oneOf(['AUTO', 'LOGO', 'DEVELOPER', 'TELEMETRY', 'CUSTOM', 'ALERTS', 'TEAM']),
           text: str(63),
           durationS: range(0, 3600),
           driver: str(16), i2cAddress: str(8), detected: bool, appliedAt: num, revision: num,

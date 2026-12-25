@@ -36,6 +36,7 @@ class OledManager {
   void drawAlertsPage(const TelemetrySnapshot& snap);
   void drawLogoPage();
   void drawDeveloperPage();
+  void drawTeamPage(const DisplayState& d, uint8_t pageIdx);
   void drawCustomPage(const DisplayState& d);
   void drawAlertOverride(const TelemetrySnapshot& snap);
 

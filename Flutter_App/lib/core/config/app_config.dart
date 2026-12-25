@@ -20,6 +20,16 @@ class AppConfig {
   static const String teamGroupPhotoPath = 'assets/images/team_group.jpg';
 
   static const List<String> defaultTeamMembers = [
+    'Ankit Patel',
+    'Sagar Lahre',
+    'Ebenezer Kshitij Lakra',
+    'Harsh Jaiswal',
+    'MD. Kaif',
+  ];
+
+  // Exact v4.0.0 legacy default list used solely to migrate phones that never
+  // customized their team list (custom lists are never overwritten).
+  static const List<String> legacyDefaultTeamMembers = [
     'Siddhika Tiwari',
     'Sagar Lahre',
     'MD. Kaif',
@@ -28,6 +38,22 @@ class AppConfig {
     'Ebenezer Kshitij Lakra',
     'Jwala Sharma',
   ];
+
+  static bool isLegacyDefaultTeamList(List<String> members) {
+    if (members.length != legacyDefaultTeamMembers.length) return false;
+    final actual = members.map((e) => e.trim()).toSet();
+    final legacy = legacyDefaultTeamMembers.toSet();
+    return actual.length == legacy.length && actual.containsAll(legacy);
+  }
+
+  static bool isDefaultTeamList(List<String> members) {
+    if (members.length != defaultTeamMembers.length) return false;
+    for (var i = 0; i < members.length; i++) {
+      if (members[i].trim() != defaultTeamMembers[i]) return false;
+    }
+    return true;
+  }
+
   static const String highlightedMember = 'Ankit Patel';
 
   // GitHub Releases update checker (unauthenticated public API)

@@ -587,6 +587,32 @@ void testSettingsClampingAndDisplaySanitize() {
   EXPECT_EQ_INT(static_cast<int>(strlen(out)), 63, "display text capped at 63");
   EXPECT_TRUE(out[0] == 'H' && out[1] == 'i' && out[2] == 'L', "non-printable stripped");
 
+  // TEAM display mode enum & SET_DISPLAY handling
+  DisplayMode dm = DisplayMode::AUTO;
+  EXPECT_TRUE(parseDisplayMode("TEAM", dm) && dm == DisplayMode::TEAM,
+              "parseDisplayMode TEAM");
+  EXPECT_STR_EQ(toString(DisplayMode::TEAM), "TEAM", "toString TEAM");
+
+  CommandCore core;
+  HwCapabilities caps;
+  core.reset("w2w-esp32-01", caps);
+  ReportedState rep;
+  DisplayState disp;
+  SafetyLogic safety;
+  safety.reset();
+  auto teamCmd = makeCmd("c1766500001000-00000099", "cloud", "uid-op",
+                         CommandAction::SET_DISPLAY, 1766500001000ULL, 15000, 1000);
+  teamCmd.hasDisplayMode = true;
+  teamCmd.displayMode = DisplayMode::TEAM;
+  teamCmd.hasDisplayText = true;
+  copyStr(teamCmd.displayText, sizeof(teamCmd.displayText), "");
+  auto rTeam = core.process(teamCmd,
+                            makeTime(true, 1766500000000ULL, 1766500001000ULL, 1000),
+                            rep, s, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rTeam.ack.status),
+                static_cast<int>(CommandStatus::EXECUTED), "SET_DISPLAY TEAM executed");
+  EXPECT_TRUE(disp.mode == DisplayMode::TEAM, "display mode set to TEAM");
+
   pass("settings_clamping_and_display");
 }
 

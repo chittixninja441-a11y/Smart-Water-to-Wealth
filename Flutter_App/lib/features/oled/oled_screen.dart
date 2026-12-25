@@ -24,6 +24,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
   DisplayMode _selectedMode = DisplayMode.auto;
   final _textCtrl = TextEditingController();
   double _durationS = 30;
+  int _teamPreviewPage = 0;
   bool _initialized = false;
 
   @override
@@ -32,9 +33,49 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     super.dispose();
   }
 
+  /// Encodes custom team names for `SET_DISPLAY` `TEAM` mode (<= 63 ASCII chars).
+  /// Returns empty string when [team] equals the built-in 5-member list so the
+  /// ESP32 displays all 5 full names losslessly from firmware ROM.
+  String _encodeTeamPayload(List<String> team) {
+    if (AppConfig.isDefaultTeamList(team)) return '';
+    final buffer = StringBuffer();
+    for (final raw in team) {
+      final clean = sanitizeOledText(
+        raw,
+        maxLength: AppConfig.oledMaxTextLength,
+      ).replaceAll(';', ' ').trim();
+      if (clean.isEmpty) continue;
+      final candidate = buffer.isEmpty ? clean : '; $clean';
+      if (buffer.length + candidate.length > AppConfig.oledMaxTextLength) {
+        break;
+      }
+      buffer.write(candidate);
+    }
+    return buffer.toString();
+  }
+
+  Future<void> _showTeamOnOled(List<String> team) async {
+    setState(() {
+      _selectedMode = DisplayMode.team;
+      _teamPreviewPage = 0;
+    });
+    final payload = _encodeTeamPayload(team);
+    await dispatchCommandWithFeedback(
+      context,
+      ref,
+      action: ProtocolActions.setDisplay,
+      params: {
+        'mode': DisplayMode.team.wireValue,
+        'text': payload,
+        'durationS': _durationS.round(),
+      },
+    );
+  }
+
   Future<void> _sendDisplay() async {
     final text = _textCtrl.text;
-    if (!isValidOledText(text, maxLength: AppConfig.oledMaxTextLength)) {
+    if (_selectedMode != DisplayMode.team &&
+        !isValidOledText(text, maxLength: AppConfig.oledMaxTextLength)) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
           content: Text('Custom text must be ≤ 63 printable ASCII characters.'),
@@ -44,13 +85,20 @@ class _OledScreenState extends ConsumerState<OledScreen> {
       return;
     }
 
+    final team = ref.read(appPreferencesProvider).teamMembers;
+    final payload = _selectedMode == DisplayMode.team
+        ? (text.trim().isEmpty
+              ? _encodeTeamPayload(team)
+              : sanitizeOledText(text, maxLength: AppConfig.oledMaxTextLength))
+        : sanitizeOledText(text, maxLength: AppConfig.oledMaxTextLength);
+
     await dispatchCommandWithFeedback(
       context,
       ref,
       action: ProtocolActions.setDisplay,
       params: {
         'mode': _selectedMode.wireValue,
-        'text': sanitizeOledText(text, maxLength: AppConfig.oledMaxTextLength),
+        'text': payload,
         'durationS': _durationS.round(),
       },
     );
@@ -61,6 +109,9 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     final snap =
         ref.watch(deviceSnapshotProvider).value ?? const DeviceSnapshot();
     final role = ref.watch(authControllerProvider).effectiveRole;
+    final teamMembers = ref.watch(
+      appPreferencesProvider.select((p) => p.teamMembers),
+    );
     final display = snap.display;
     final ack = snap.latestAckForAction(ProtocolActions.setDisplay);
     final pending =
@@ -74,10 +125,9 @@ class _OledScreenState extends ConsumerState<OledScreen> {
       _durationS = display.durationS.toDouble().clamp(0, 3600);
     }
 
-    final textValid = isValidOledText(
-      _textCtrl.text,
-      maxLength: AppConfig.oledMaxTextLength,
-    );
+    final textValid =
+        _selectedMode == DisplayMode.team ||
+        isValidOledText(_textCtrl.text, maxLength: AppConfig.oledMaxTextLength);
     final canSend = role.canControl && snap.isLive && textValid;
 
     return ListView(
@@ -111,9 +161,42 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                         customText: _textCtrl.text,
                         durationS: _durationS.round(),
                         snapshot: snap,
+                        teamMembers: teamMembers,
+                        teamPage: _teamPreviewPage,
                       ),
                     ),
                   ),
+                  if (_selectedMode == DisplayMode.team &&
+                      teamMembers.length > 2) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => setState(() {
+                            final total = (teamMembers.length + 1) ~/ 2;
+                            _teamPreviewPage =
+                                (_teamPreviewPage - 1 + total) % total;
+                          }),
+                          icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                          label: const Text('Prev Page'),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => setState(() {
+                            final total = (teamMembers.length + 1) ~/ 2;
+                            _teamPreviewPage = (_teamPreviewPage + 1) % total;
+                          }),
+                          icon: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Next Page'),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
@@ -172,8 +255,12 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                     maxLength: AppConfig.oledMaxTextLength,
                     maxLines: 2,
                     decoration: InputDecoration(
-                      labelText: 'Custom OLED Text (printable ASCII)',
-                      hintText: 'Welcome to LCIT',
+                      labelText: _selectedMode == DisplayMode.team
+                          ? 'Optional team override (; separated, blank = default 5)'
+                          : 'Custom OLED Text (printable ASCII)',
+                      hintText: _selectedMode == DisplayMode.team
+                          ? 'Leave blank to show all 5 team members'
+                          : 'Welcome to LCIT',
                       errorText: textValid
                           ? null
                           : 'Use only printable ASCII characters (max 63).',
@@ -229,6 +316,20 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                       label: Text(pending ? 'Sending...' : 'Send SET_DISPLAY'),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      key: const Key('oled_show_team_button'),
+                      onPressed: (role.canControl && snap.isLive && !pending)
+                          ? () => _showTeamOnOled(teamMembers)
+                          : null,
+                      icon: const Icon(Icons.groups_rounded),
+                      label: Text(
+                        pending ? 'Sending...' : 'Show Team on OLED',
+                      ),
+                    ),
+                  ),
                   if (ack != null) ...[
                     const SizedBox(height: 10),
                     StatusPill(
@@ -269,6 +370,8 @@ class OledPreviewWidget extends StatelessWidget {
   final String customText;
   final int durationS;
   final DeviceSnapshot snapshot;
+  final List<String> teamMembers;
+  final int teamPage;
 
   const OledPreviewWidget({
     super.key,
@@ -276,6 +379,8 @@ class OledPreviewWidget extends StatelessWidget {
     required this.customText,
     required this.durationS,
     required this.snapshot,
+    this.teamMembers = AppConfig.defaultTeamMembers,
+    this.teamPage = 0,
   });
 
   @override
@@ -347,6 +452,60 @@ class OledPreviewWidget extends StatelessWidget {
             Divider(color: Color(0xFF337894), height: 10),
             Text('M.Sc. Chemistry', style: TextStyle(fontSize: 12)),
             Text('3rd Semester — LCIT', style: TextStyle(fontSize: 11.5)),
+          ],
+        );
+
+      case DisplayMode.team:
+        final names = teamMembers.isEmpty
+            ? AppConfig.defaultTeamMembers
+            : teamMembers;
+        final totalPages = (names.length + 1) ~/ 2;
+        final page = teamPage % totalPages;
+        final start = page * 2;
+        final first = names[start];
+        final second = start + 1 < names.length ? names[start + 1] : null;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text(
+                  'PROJECT TEAM',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
+                ),
+                const Spacer(),
+                Text(
+                  '${page + 1}/$totalPages',
+                  style: const TextStyle(fontSize: 10),
+                ),
+              ],
+            ),
+            const Divider(color: Color(0xFF337894), height: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  Text(
+                    first,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  if (second != null)
+                    Text(
+                      second,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                ],
+              ),
+            ),
+            const Text(
+              'LCIT - Dept Chemistry',
+              style: TextStyle(fontSize: 9),
+            ),
           ],
         );
 

@@ -71,6 +71,7 @@ enum class DisplayMode : uint8_t {
   TELEMETRY = 3,
   CUSTOM = 4,
   ALERTS = 5,
+  TEAM = 6,
 };
 
 enum class OledDriver : uint8_t {
@@ -475,6 +476,7 @@ inline const char* toString(DisplayMode m) {
     case DisplayMode::TELEMETRY: return "TELEMETRY";
     case DisplayMode::CUSTOM: return "CUSTOM";
     case DisplayMode::ALERTS: return "ALERTS";
+    case DisplayMode::TEAM: return "TEAM";
   }
   return "AUTO";
 }
@@ -648,6 +650,7 @@ inline bool parseDisplayMode(const char* s, DisplayMode& out) {
   if (eq(s, "TELEMETRY")) { out = DisplayMode::TELEMETRY; return true; }
   if (eq(s, "CUSTOM")) { out = DisplayMode::CUSTOM; return true; }
   if (eq(s, "ALERTS")) { out = DisplayMode::ALERTS; return true; }
+  if (eq(s, "TEAM")) { out = DisplayMode::TEAM; return true; }
   return false;
 }
 

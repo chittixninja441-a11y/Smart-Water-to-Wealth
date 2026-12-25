@@ -142,7 +142,7 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
   if (static_cast<uint32_t>(nowMonoMs - lastPageSwitchMs_) >=
       OLED_PAGE_ROTATE_MS) {
     lastPageSwitchMs_ = nowMonoMs;
-    autoPage_ = static_cast<uint8_t>((autoPage_ + 1) % 4);
+    autoPage_ = static_cast<uint8_t>((autoPage_ + 1) % 60);
   }
 
   if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < OLED_REFRESH_MS) {
@@ -265,6 +265,96 @@ void OledManager::drawDeveloperPage() {
   u8_->drawStr((128 - w) / 2, 51, FW_DEVELOPER_DEPT);
 }
 
+void OledManager::drawTeamPage(const DisplayState& d, uint8_t pageIdx) {
+  static constexpr const char* kDefaultTeam[] = {
+      "Ankit Patel",
+      "Sagar Lahre",
+      "Ebenezer Kshitij Lakra",
+      "Harsh Jaiswal",
+      "MD. Kaif",
+  };
+  constexpr size_t kMaxTeamNames = 8;
+  char customBuf[64] = "";
+  const char* names[kMaxTeamNames]{};
+  size_t nameCount = 0;
+
+  if (d.text[0] != '\0') {
+    snprintf(customBuf, sizeof(customBuf), "%s", d.text);
+    char* p = customBuf;
+    while (*p && nameCount < kMaxTeamNames) {
+      while (*p == ' ' || *p == ';' || *p == ',') ++p;
+      if (!*p) break;
+      char* start = p;
+      while (*p && *p != ';' && *p != ',') ++p;
+      char* end = p;
+      while (end > start && end[-1] == ' ') --end;
+      const bool hasMore = (*p != '\0');
+      *end = '\0';
+      if (start[0] != '\0') names[nameCount++] = start;
+      if (hasMore) ++p;
+    }
+  }
+  if (nameCount == 0) {
+    for (size_t i = 0; i < sizeof(kDefaultTeam) / sizeof(kDefaultTeam[0]); ++i) {
+      names[nameCount++] = kDefaultTeam[i];
+    }
+  }
+
+  // 2 members per page so long names fit cleanly with generous spacing.
+  const size_t totalPages = (nameCount + 1u) / 2u;
+  const size_t curPage = pageIdx % totalPages;
+  const size_t startIdx = curPage * 2u;
+
+  u8_->setFont(u8g2_font_5x8_tf);
+  u8_->drawStr(0, 8, "PROJECT TEAM");
+  char pg[24];
+  snprintf(pg, sizeof(pg), "%u/%u", static_cast<unsigned>(curPage + 1u),
+           static_cast<unsigned>(totalPages));
+  u8_->drawStr(128 - u8_->getStrWidth(pg), 8, pg);
+  u8_->drawHLine(0, 10, 128);
+
+  auto drawFittedName = [&](const char* name, int baseY) {
+    u8_->setFont(u8g2_font_6x10_tf);
+    if (u8_->getStrWidth(name) <= 126) {
+      u8_->drawStr(1, baseY, name);
+      return;
+    }
+    u8_->setFont(u8g2_font_5x8_tf);
+    if (u8_->getStrWidth(name) <= 126) {
+      u8_->drawStr(1, baseY, name);
+      return;
+    }
+    // Wrap onto 2 compact lines at a space boundary (max 24 chars/line).
+    const size_t len = strlen(name);
+    size_t split = len < 24 ? len : 24;
+    for (size_t s = split; s > 0; --s) {
+      if (name[s] == ' ') {
+        split = s;
+        break;
+      }
+    }
+    char line1[28];
+    const size_t n1 = split < sizeof(line1) - 1 ? split : sizeof(line1) - 1;
+    memcpy(line1, name, n1);
+    line1[n1] = '\0';
+    u8_->drawStr(1, baseY - 5, line1);
+    const char* rest = name + split;
+    while (*rest == ' ') ++rest;
+    char line2[28];
+    snprintf(line2, sizeof(line2), "%s", rest);
+    u8_->drawStr(1, baseY + 4, line2);
+  };
+
+  if (startIdx < nameCount) {
+    drawFittedName(names[startIdx], 29);
+  }
+  if (startIdx + 1u < nameCount) {
+    drawFittedName(names[startIdx + 1u], 52);
+  }
+  u8_->setFont(u8g2_font_5x8_tf);
+  u8_->drawStr(0, 64, "LCIT - Dept Chemistry");
+}
+
 void OledManager::drawCustomPage(const DisplayState& d) {
   u8_->setFont(u8g2_font_6x10_tf);
   u8_->drawStr(0, 10, "MESSAGE");
@@ -345,12 +435,17 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
       case DisplayMode::ALERTS:
         drawAlertsPage(snap);
         break;
-      case DisplayMode::AUTO:
-        if (autoPage == 0) drawStagesPage(snap);
-        else if (autoPage == 1) drawSensorsPage(snap);
-        else if (autoPage == 2) drawNetworkPage(snap);
+      case DisplayMode::TEAM:
+        drawTeamPage(d, autoPage);
+        break;
+      case DisplayMode::AUTO: {
+        const uint8_t p = static_cast<uint8_t>(autoPage % 4u);
+        if (p == 0) drawStagesPage(snap);
+        else if (p == 1) drawSensorsPage(snap);
+        else if (p == 2) drawNetworkPage(snap);
         else drawAlertsPage(snap);
         break;
+      }
     }
   }
   u8_->sendBuffer();
