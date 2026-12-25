@@ -90,8 +90,81 @@ class AppRoot extends ConsumerWidget {
   }
 }
 
-class AppShell extends ConsumerWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
+
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  bool _seededTransitions = false;
+  final Map<int, bool> _prevStageOn = {};
+  final Set<String> _prevActiveAlertTypes = {};
+  String _prevDisplayMode = '';
+
+  void _trackLiveEvents(DeviceSnapshot snap) {
+    if (!snap.isLive) return;
+    final rep = snap.reportedState;
+    final currentAlerts = snap.activeAlerts
+        .where((a) => a.active)
+        .map((a) => a.type)
+        .toSet();
+    if (!_seededTransitions) {
+      _seededTransitions = true;
+      for (final s in [1, 3, 4, 5]) {
+        _prevStageOn[s] = rep.isStageOn(s);
+      }
+      _prevActiveAlertTypes.addAll(currentAlerts);
+      _prevDisplayMode = snap.display.mode.wireValue;
+      return;
+    }
+
+    final feed = ref.read(liveActivityFeedProvider.notifier);
+    for (final s in [1, 3, 4, 5]) {
+      final nowOn = rep.isStageOn(s);
+      final before = _prevStageOn[s];
+      if (before != null && before != nowOn) {
+        _prevStageOn[s] = nowOn;
+        feed.addEvent(
+          LiveEventEntry(
+            timestamp: DateTime.now(),
+            category: 'STAGE',
+            title: 'Stage $s ${nowOn ? 'ON' : 'OFF'}',
+            detail: 'Reported by ESP32 (rev #${rep.revision})',
+          ),
+        );
+      }
+    }
+    for (final alert in snap.activeAlerts.where((a) => a.active)) {
+      if (!_prevActiveAlertTypes.contains(alert.type)) {
+        feed.addEvent(
+          LiveEventEntry(
+            timestamp: DateTime.now(),
+            category: 'ALERT',
+            title: alertTypeTitle(alert.type),
+            detail: alert.message,
+            severity: alert.level,
+          ),
+        );
+      }
+    }
+    _prevActiveAlertTypes
+      ..clear()
+      ..addAll(currentAlerts);
+    if (snap.display.mode.wireValue != _prevDisplayMode &&
+        snap.display.revision > 0) {
+      _prevDisplayMode = snap.display.mode.wireValue;
+      feed.addEvent(
+        LiveEventEntry(
+          timestamp: DateTime.now(),
+          category: 'OLED',
+          title: 'OLED → ${snap.display.mode.label}',
+          detail: snap.display.text.isEmpty ? 'Default mode' : snap.display.text,
+        ),
+      );
+    }
+  }
 
   void _openMoreSheet(BuildContext context, WidgetRef ref) {
     showModalBottomSheet<void>(
@@ -119,7 +192,13 @@ class AppShell extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    ref.listen<AsyncValue<DeviceSnapshot>>(deviceSnapshotProvider, (_, next) {
+      final value = next.value;
+      if (value != null) {
+        _trackLiveEvents(value);
+      }
+    });
     final index = ref
         .watch(navigationIndexProvider)
         .clamp(0, _destinations.length - 1);
@@ -271,20 +350,42 @@ class AppShell extends ConsumerWidget {
           ],
         );
 
-        final content = Column(
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final content = Stack(
+          fit: StackFit.expand,
           children: [
-            if (updateState.showBanner)
-              UpdateBanner(
-                release: updateState.result!.latestRelease!,
-                onView: () => showUpdateDialog(
-                  context,
-                  currentVersion: appVersion,
-                  release: updateState.result!.latestRelease!,
+            IgnorePointer(
+              child: Center(
+                child: Opacity(
+                  opacity: isDark ? 0.055 : 0.075,
+                  child: FractionallySizedBox(
+                    widthFactor: 0.62,
+                    heightFactor: 0.62,
+                    child: Image.asset(
+                      AppConfig.emblemAssetPath,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
                 ),
-                onDismiss: () =>
-                    ref.read(updateCheckProvider.notifier).dismissBanner(),
               ),
-            Expanded(child: body),
+            ),
+            Column(
+              children: [
+                if (updateState.showBanner)
+                  UpdateBanner(
+                    release: updateState.result!.latestRelease!,
+                    onView: () => showUpdateDialog(
+                      context,
+                      currentVersion: appVersion,
+                      release: updateState.result!.latestRelease!,
+                    ),
+                    onDismiss: () =>
+                        ref.read(updateCheckProvider.notifier).dismissBanner(),
+                  ),
+                Expanded(child: body),
+              ],
+            ),
           ],
         );
 
@@ -314,19 +415,27 @@ class AppShell extends ConsumerWidget {
                                 : MainAxisAlignment.center,
                             children: [
                               Container(
-                                width: 38,
-                                height: 38,
-                                padding: const EdgeInsets.all(4),
+                                width: 42,
+                                height: 42,
                                 decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(10),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: AppColors.gold.withValues(alpha: 0.65),
+                                    width: 1.4,
+                                  ),
                                 ),
-                                child: Image.asset(
-                                  AppConfig.logoAssetPath,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (_, _, _) => const Icon(
-                                    Icons.eco_rounded,
-                                    color: AppColors.tealDark,
+                                child: ClipOval(
+                                  child: Image.asset(
+                                    AppConfig.emblemAssetPath,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => Image.asset(
+                                      AppConfig.logoAssetPath,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => const Icon(
+                                        Icons.eco_rounded,
+                                        color: AppColors.tealDark,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),

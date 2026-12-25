@@ -25,8 +25,7 @@ const DEVICE_ID_RE = '/^[a-z0-9-]{3,32}$/';
 const COMMAND_ID_RE = '/^c[0-9]{10,14}-[0-9a-f]{8}$/';
 const ACK_ID_RE = '/^[A-Za-z0-9_-]{1,64}$/'; // cloud ids + local ids mirrored by the device
 const ACTIONS = ['STAGE_SET', 'SET_SPEED', 'ALL_ON', 'ALL_OFF', 'EMERGENCY_STOP', 'EMERGENCY_RESET',
-  'SET_SETTINGS', 'SET_DISPLAY', 'SET_OLED_IMAGE', 'SILENCE_BUZZER', 'TEST_BUZZER', 'PING'];
-const OLED_IMAGE_B64_RE = '/^[A-Za-z0-9+\\/]{1366}==$/';
+  'SET_SETTINGS', 'SET_DISPLAY', 'SILENCE_BUZZER', 'TEST_BUZZER', 'PING'];
 const ALERT_TYPES = ['GAS_HIGH', 'TEMP_HIGH', 'GAS_SENSOR_FAULT', 'DHT_FAULT', 'EMERGENCY_STOP',
   'FAILSAFE', 'MOTOR_TIMEOUT', 'SAFE_MODE'];
 
@@ -204,11 +203,10 @@ const rules = {
         }), { '.write': isDevice }),
 
         display: Object.assign(obj({
-          mode: oneOf(['AUTO', 'LOGO', 'DEVELOPER', 'TELEMETRY', 'CUSTOM', 'ALERTS', 'TEAM', 'IMAGE']),
+          mode: oneOf(['AUTO', 'LOGO', 'DEVELOPER', 'TELEMETRY', 'CUSTOM', 'ALERTS', 'TEAM']),
           text: str(63),
           durationS: range(0, 3600),
           driver: str(16), i2cAddress: str(8), detected: bool,
-          hasImage: bool, imageHash: str(64),
           appliedAt: num, revision: num,
           $other: lenientOther,
         }), { '.write': isDevice }),
@@ -241,7 +239,7 @@ const rules = {
           $commandId: {
             // create-only by operator/admin (no overwrite) | delete-only by the device
             '.write': `(${isOperator} && !data.exists() && newData.exists() && $deviceId.matches(${DEVICE_ID_RE})) || (${isDevice} && !newData.exists())`,
-            '.validate': `$commandId.matches(${COMMAND_ID_RE}) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority']) && (newData.child('action').val() !== 'TEST_BUZZER' || (newData.child('params/pattern').isString() && newData.child('params/pattern').val().matches(/^(GAS|TEMP|EMERGENCY|STOP)$/))) && (newData.child('action').val() !== 'SET_OLED_IMAGE' || (newData.child('params/image').isString() && newData.child('params/image').val().length === 1368 && newData.child('params/image').val().matches(${OLED_IMAGE_B64_RE}) && newData.child('params/sha256').isString() && newData.child('params/sha256').val().matches(/^[0-9a-f]{64}$/) && newData.child('params/width').val() === 128 && newData.child('params/height').val() === 64))`,
+            '.validate': `$commandId.matches(${COMMAND_ID_RE}) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority']) && (newData.child('action').val() !== 'TEST_BUZZER' || (newData.child('params/pattern').isString() && newData.child('params/pattern').val().matches(/^(GAS|TEMP|EMERGENCY|STOP)$/)))`,
             commandId: v('newData.isString() && newData.val() === $commandId'),
             deviceId: v('newData.isString() && newData.val() === $deviceId'),
             sender: v('newData.isString() && newData.val() === auth.uid'),
@@ -250,7 +248,7 @@ const rules = {
             action: oneOf(ACTIONS),
             params: {
               '.validate': 'newData.hasChildren()',
-              $param: v(`newData.isNumber() || newData.isBoolean() || (newData.isString() && (newData.val().length <= 80 || (newData.parent().parent().child('action').val() === 'SET_OLED_IMAGE' && $param === 'image' && newData.val().length === 1368 && newData.val().matches(${OLED_IMAGE_B64_RE}))))`),
+              $param: v('newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 80)'),
             },
             createdAt: v('newData.isNumber() && newData.val() === now'),
             ttlMs: range(3000, 60000),

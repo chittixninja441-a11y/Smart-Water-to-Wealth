@@ -64,11 +64,6 @@ class ConfigManager {
   DisplayState displayConfig() const;
   void saveDisplayConfig(const DisplayState& d);
 
-  bool loadOledImage(uint8_t outBits[kOledImageBytes], char outHash[65]) const;
-  // Writes NVS flash ONLY when sha256 differs from the currently stored image.
-  bool saveOledImage(const uint8_t bits[kOledImageBytes], const char sha256[65],
-                     bool& outWroteFlash);
-
   bool factoryReset();
 
  private:
@@ -87,8 +82,6 @@ class ConfigManager {
   char pinHmac_[12] = "";
   SystemSettings settings_;
   DisplayState display_;
-  bool hasOledImage_ = false;
-  char oledImageHash_[65] = "";
   PairingRecord pairings_[MAX_PAIRINGS]{};
   uint32_t nextPairOrder_ = 1;
   bool countersDirty_ = false;

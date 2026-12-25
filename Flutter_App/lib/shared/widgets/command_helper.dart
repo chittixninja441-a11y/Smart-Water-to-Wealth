@@ -23,7 +23,7 @@ Future<CommandAck?> dispatchCommandWithFeedback(
   WidgetRef ref, {
   required String action,
   Map<String, dynamic> params = const {},
-  int ttlMs = 15000,
+  int ttlMs = 25000,
   int priority = 0,
   String? lockKey,
 }) async {
@@ -39,8 +39,8 @@ Future<CommandAck?> dispatchCommandWithFeedback(
   final messenger = ScaffoldMessenger.maybeOf(context);
 
   inFlightNotifier.start(effectiveLockKey);
-  messenger?.hideCurrentSnackBar();
-  messenger?.showSnackBar(
+  messenger?.removeCurrentSnackBar();
+  final loadingSnack = messenger?.showSnackBar(
     SnackBar(
       duration: Duration(milliseconds: ttlMs + 2000),
       content: Row(
@@ -68,6 +68,7 @@ Future<CommandAck?> dispatchCommandWithFeedback(
       priority: priority,
     );
   } finally {
+    loadingSnack?.close();
     try {
       inFlightNotifier.finish(effectiveLockKey);
     } catch (_) {
@@ -79,11 +80,12 @@ Future<CommandAck?> dispatchCommandWithFeedback(
     feedbackNotifier.setAck(ack);
   } catch (_) {}
 
-  if (!context.mounted) return ack;
-  final postMessenger = ScaffoldMessenger.maybeOf(context) ?? messenger;
+  final postMessenger =
+      (context.mounted ? ScaffoldMessenger.maybeOf(context) : null) ??
+      messenger;
   if (postMessenger == null) return ack;
 
-  postMessenger.hideCurrentSnackBar();
+  postMessenger.removeCurrentSnackBar();
   if (ack == null) {
     postMessenger.showSnackBar(
       SnackBar(

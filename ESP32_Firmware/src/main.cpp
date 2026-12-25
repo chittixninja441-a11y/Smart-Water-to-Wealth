@@ -352,19 +352,6 @@ void setup() {
   gDisplay.detected = gOled.begin(gDisplay.driver);
   gDisplay.i2cAddress = gOled.address();
   gDisplay.driver = gOled.driver();
-  if (gDisplay.hasImage) {
-    uint8_t* bootImg = new uint8_t[kOledImageBytes]();
-    char bootHash[65] = "";
-    if (bootImg && gConfig.loadOledImage(bootImg, bootHash)) {
-      gOled.setCustomImage(bootImg);
-      copyStr(gDisplay.imageHash, sizeof(gDisplay.imageHash), bootHash);
-    } else {
-      gDisplay.hasImage = false;
-      gDisplay.imageHash[0] = '\0';
-      if (gDisplay.mode == DisplayMode::IMAGE) gDisplay.mode = DisplayMode::AUTO;
-    }
-    delete[] bootImg;
-  }
 
   // 6. Command processor (single serialized queue + priority E-STOP slot)
   HwCapabilities caps;

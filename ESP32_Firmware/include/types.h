@@ -72,7 +72,6 @@ enum class DisplayMode : uint8_t {
   CUSTOM = 4,
   ALERTS = 5,
   TEAM = 6,
-  IMAGE = 7,
 };
 
 enum class OledDriver : uint8_t {
@@ -111,7 +110,6 @@ enum class CommandAction : uint8_t {
   SILENCE_BUZZER = 9,
   PING = 10,
   TEST_BUZZER = 11,
-  SET_OLED_IMAGE = 12,
 };
 
 enum class BuzzerTestPattern : uint8_t {
@@ -208,8 +206,6 @@ struct DisplayState {
   OledDriver driver = OledDriver::SH1106;
   uint8_t i2cAddress = 0;         // 0x3C or 0x3D; 0 if undetected
   bool detected = false;
-  bool hasImage = false;
-  char imageHash[65] = "";
   uint64_t appliedAt = 0;
   uint32_t appliedMonoMs = 0;     // internal expiry tracking
   uint32_t revision = 0;
@@ -348,15 +344,6 @@ struct CommandInput {
   bool hasBuzzerTestPattern = false;
   bool buzzerTestStop = false;
   BuzzerTestPattern buzzerTestPattern = BuzzerTestPattern::NONE;
-  // Compact OLED image upload metadata (decoded bytes live in a 1-slot staging
-  // mailbox outside CommandInput so FreeRTOS queues do not allocate ~27 KB).
-  bool hasOledImage = false;
-  bool oledImageInvalid = false;
-  bool oledImageBusy = false;
-  bool oledImageHashMatch = false;
-  int32_t imageWidth = 0;
-  int32_t imageHeight = 0;
-  uint32_t imageTicket = 0;
 };
 
 struct CommandAck {
@@ -490,7 +477,6 @@ inline const char* toString(DisplayMode m) {
     case DisplayMode::CUSTOM: return "CUSTOM";
     case DisplayMode::ALERTS: return "ALERTS";
     case DisplayMode::TEAM: return "TEAM";
-    case DisplayMode::IMAGE: return "IMAGE";
   }
   return "AUTO";
 }
@@ -536,7 +522,6 @@ inline const char* toString(CommandAction a) {
     case CommandAction::SILENCE_BUZZER: return "SILENCE_BUZZER";
     case CommandAction::PING: return "PING";
     case CommandAction::TEST_BUZZER: return "TEST_BUZZER";
-    case CommandAction::SET_OLED_IMAGE: return "SET_OLED_IMAGE";
     case CommandAction::INVALID: return "INVALID";
   }
   return "INVALID";
@@ -604,7 +589,6 @@ inline CommandAction parseCommandAction(const char* s) {
   if (eq(s, "SILENCE_BUZZER")) return CommandAction::SILENCE_BUZZER;
   if (eq(s, "PING")) return CommandAction::PING;
   if (eq(s, "TEST_BUZZER")) return CommandAction::TEST_BUZZER;
-  if (eq(s, "SET_OLED_IMAGE")) return CommandAction::SET_OLED_IMAGE;
   return CommandAction::INVALID;
 }
 
@@ -667,7 +651,6 @@ inline bool parseDisplayMode(const char* s, DisplayMode& out) {
   if (eq(s, "CUSTOM")) { out = DisplayMode::CUSTOM; return true; }
   if (eq(s, "ALERTS")) { out = DisplayMode::ALERTS; return true; }
   if (eq(s, "TEAM")) { out = DisplayMode::TEAM; return true; }
-  if (eq(s, "IMAGE")) { out = DisplayMode::IMAGE; return true; }
   return false;
 }
 

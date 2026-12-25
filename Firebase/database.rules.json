@@ -603,7 +603,7 @@
         "display": {
           ".validate": "newData.hasChildren()",
           "mode": {
-            ".validate": "newData.isString() && newData.val().matches(/^(AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM|IMAGE)$/)"
+            ".validate": "newData.isString() && newData.val().matches(/^(AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM)$/)"
           },
           "text": {
             ".validate": "newData.isString() && newData.val().length <= 63"
@@ -619,12 +619,6 @@
           },
           "detected": {
             ".validate": "newData.isBoolean()"
-          },
-          "hasImage": {
-            ".validate": "newData.isBoolean()"
-          },
-          "imageHash": {
-            ".validate": "newData.isString() && newData.val().length <= 64"
           },
           "appliedAt": {
             ".validate": "newData.isNumber()"
@@ -776,7 +770,7 @@
           ".write": "(auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid) && !newData.exists()",
           "$commandId": {
             ".write": "((auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator')) && !data.exists() && newData.exists() && $deviceId.matches(/^[a-z0-9-]{3,32}$/)) || ((auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid) && !newData.exists())",
-            ".validate": "$commandId.matches(/^c[0-9]{10,14}-[0-9a-f]{8}$/) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority']) && (newData.child('action').val() !== 'TEST_BUZZER' || (newData.child('params/pattern').isString() && newData.child('params/pattern').val().matches(/^(GAS|TEMP|EMERGENCY|STOP)$/))) && (newData.child('action').val() !== 'SET_OLED_IMAGE' || (newData.child('params/image').isString() && newData.child('params/image').val().length === 1368 && newData.child('params/image').val().matches(/^[A-Za-z0-9+\\/]{1366}==$/) && newData.child('params/sha256').isString() && newData.child('params/sha256').val().matches(/^[0-9a-f]{64}$/) && newData.child('params/width').val() === 128 && newData.child('params/height').val() === 64))",
+            ".validate": "$commandId.matches(/^c[0-9]{10,14}-[0-9a-f]{8}$/) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority']) && (newData.child('action').val() !== 'TEST_BUZZER' || (newData.child('params/pattern').isString() && newData.child('params/pattern').val().matches(/^(GAS|TEMP|EMERGENCY|STOP)$/)))",
             "commandId": {
               ".validate": "newData.isString() && newData.val() === $commandId"
             },
@@ -793,12 +787,12 @@
               ".validate": "newData.isString() && newData.val() === 'cloud'"
             },
             "action": {
-              ".validate": "newData.isString() && newData.val().matches(/^(STAGE_SET|SET_SPEED|ALL_ON|ALL_OFF|EMERGENCY_STOP|EMERGENCY_RESET|SET_SETTINGS|SET_DISPLAY|SET_OLED_IMAGE|SILENCE_BUZZER|TEST_BUZZER|PING)$/)"
+              ".validate": "newData.isString() && newData.val().matches(/^(STAGE_SET|SET_SPEED|ALL_ON|ALL_OFF|EMERGENCY_STOP|EMERGENCY_RESET|SET_SETTINGS|SET_DISPLAY|SILENCE_BUZZER|TEST_BUZZER|PING)$/)"
             },
             "params": {
               ".validate": "newData.hasChildren()",
               "$param": {
-                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && (newData.val().length <= 80 || (newData.parent().parent().child('action').val() === 'SET_OLED_IMAGE' && $param === 'image' && newData.val().length === 1368 && newData.val().matches(/^[A-Za-z0-9+\\/]{1366}==$/))))"
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 80)"
               }
             },
             "createdAt": {

@@ -20,7 +20,7 @@ class DeviceCommand {
     required this.source,
     required this.action,
     this.params = const {},
-    this.ttlMs = 15000,
+    this.ttlMs = 25000,
     this.priority = 0,
     required this.createdAtEstimateMs,
   });

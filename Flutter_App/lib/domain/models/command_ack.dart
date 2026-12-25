@@ -42,7 +42,14 @@ class CommandAck {
           : friendlyAckErrorMessage(error);
     }
     if (error.isNotEmpty && error.toUpperCase() != 'NONE') {
-      return friendlyAckErrorMessage(error);
+      final base = friendlyAckErrorMessage(error);
+      if (result.isNotEmpty &&
+          result.toLowerCase() != base.toLowerCase() &&
+          (error.toUpperCase() == 'UNAUTHORIZED' ||
+              error.toUpperCase() == 'INVALID_COMMAND')) {
+        return '$base ($result)';
+      }
+      return base;
     }
     return result.isNotEmpty ? result : status;
   }

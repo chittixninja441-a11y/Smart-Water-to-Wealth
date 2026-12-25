@@ -23,7 +23,7 @@ class CommandProcessor;
 bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
                       const char* localPairId, const char* defaultDeviceId,
                       uint64_t nowEpochMs, uint64_t nowMonoMs64,
-                      CommandInput& out, CommandProcessor* imgProc = nullptr);
+                      CommandInput& out);
 void writeAckJson(const CommandAck& ack, JsonObject obj);
 
 class CommandProcessor {
@@ -53,11 +53,6 @@ class CommandProcessor {
                       SharedState& shared, bool gasAlarmActive,
                       bool tempAlarmActive);
 
-  // 1-slot OLED image staging mailbox (keeps CommandInput small).
-  bool stageOledImage(const char* b64, const char* expectedSha256,
-                      int32_t width, int32_t height, CommandInput& cmd);
-  void releaseOledImageTicket(uint32_t ticket);
-
   // Updates non-blocking staggered ALL_ON sequence.
   void updateStagger(uint32_t nowMonoMs, ReportedState& reported,
                      const SystemSettings& settings, MotorManager& motors,
@@ -79,20 +74,11 @@ class CommandProcessor {
                     BuzzerManager& buzzer, OledManager& oled,
                     SafetyManager& safety, ConfigManager& cfg,
                     SharedState& shared);
-  bool applyStagedOledImage(uint32_t ticket, ConfigManager& cfg,
-                            OledManager& oled, DisplayState& display,
-                            bool& outWroteFlash);
 
   CommandCore core_;
   QueueHandle_t cmdQueue_ = nullptr;
   QueueHandle_t estopQueue_ = nullptr;
   QueueHandle_t cloudAckQueue_ = nullptr;
-  SemaphoreHandle_t imageMutex_ = nullptr;
-  bool imageStaged_ = false;
-  uint32_t imageTicket_ = 0;
-  uint32_t nextImageTicket_ = 1;
-  uint8_t stagedImage_[kOledImageBytes]{};
-  char stagedImageHash_[65] = "";
 
   // Non-blocking staggered ALL_ON state
   bool staggerActive_ = false;

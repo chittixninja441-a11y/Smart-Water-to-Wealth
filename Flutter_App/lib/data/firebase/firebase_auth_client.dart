@@ -319,8 +319,17 @@ class FirebaseAuthClient {
             ? (errObj['message'] ?? '').toString()
             : 'HTTP_${res.statusCode}';
 
-        // Permanent auth errors should not be retried.
+        // Permanent auth errors should not be retried — purge stale stored
+        // tokens so a fresh login cleanly replaces them.
         if (res.statusCode >= 400 && res.statusCode < 500) {
+          final upper = rawCode.toUpperCase();
+          if (upper.contains('INVALID_REFRESH_TOKEN') ||
+              upper.contains('TOKEN_EXPIRED') ||
+              upper.contains('USER_DISABLED') ||
+              upper.contains('USER_NOT_FOUND') ||
+              upper.contains('INVALID_GRANT')) {
+            await signOut();
+          }
           return Err(
             AppFailure(
               code: rawCode,

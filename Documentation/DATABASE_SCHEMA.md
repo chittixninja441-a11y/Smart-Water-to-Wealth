@@ -123,7 +123,6 @@ Command ID format: `c<epochMs>-<8 lowercase hex>` (regex `^c[0-9]{10,14}-[0-9a-f
 | `EMERGENCY_RESET` | `confirm` must equal `"RESET-EMERGENCY"` | only admin/operator; never restarts outputs; refused while gas/temp alarm still active |
 | `SET_SETTINGS` | any subset of settings keys (§2.8) | validated + clamped, persisted to NVS |
 | `SET_DISPLAY` | `mode`, `text`, `durationS` (§2.9) | `"Restore College Logo"` sends `mode: "LOGO"`, `durationS: 0` |
-| `SET_OLED_IMAGE` | `image` (exact 1368-char Base64 of 1024-byte 128×64 LSB-first XBM), `sha256` (64 lowercase hex), `width` (128), `height` (64), optional `durationS` (0..3600) | admin/operator only; single atomic transfer decoded into a 1-slot 1024-byte staging mailbox (outside `CommandInput`). Rejects wrong size, invalid Base64, or checksum mismatch without altering the last good image. Writes NVS flash only when SHA-256 differs. Critical alerts always override. |
 | `SILENCE_BUZZER` | `durationS` 0 or 10..300 | silences audible alarm only (0 = unmute); alarm state/shutdown remain |
 | `TEST_BUZZER` | `pattern`: `GAS` \| `TEMP` \| `EMERGENCY` \| `STOP` | admin/operator only; previews existing buzzer pattern for 5 s (`STOP` cancels). Sounds even when muted without changing mute timer; never changes motors, relays, thresholds, alarm state, or emergency latch. Real alarms override and reject tests. |
 | `PING` | – | returns `OK` (connectivity test) |
@@ -159,14 +158,11 @@ Command ID format: `c<epochMs>-<8 lowercase hex>` (regex `^c[0-9]{10,14}-[0-9a-f
 
 ### 2.9 `display`
 ```json
-{ "mode": "AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM|IMAGE", "text": "Welcome to LCIT", "durationS": 30,
-  "driver": "SH1106|SSD1306", "i2cAddress": "0x3C", "detected": true, "hasImage": false, "imageHash": "",
+{ "mode": "AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM", "text": "Welcome to LCIT", "durationS": 30,
+  "driver": "SH1106|SSD1306", "i2cAddress": "0x3C", "detected": true,
   "appliedAt": 0, "revision": 3 }
 ```
-`text`: ≤ 63 printable ASCII chars (in `TEAM` mode, empty uses the built-in 5-member list; otherwise `;`/`,`-separated names). `durationS` 0 (permanent) … 3600. After expiry → `AUTO`. `hasImage` / `imageHash` (64 lowercase hex SHA-256) reflect the stored 128×64 XBM bitmap uploaded via `SET_OLED_IMAGE`.
-
-**OLED image transfer decision (single vs chunked):**
-A 128×64 monochrome frame is **1,024 bytes** (`1,368` canonical Base64 chars ending in `==`). Putting Base64 directly inside `CommandInput` (`COMMAND_QUEUE_LEN=16` + 4 E-STOP slots) would bloat RAM by ~27 KB; instead, the device decodes straight into a single mutex-protected `1,024`-byte staging mailbox on parse (adding only small ticket metadata to `CommandInput`), while `ArduinoJson v7` parses the ~1.5 KB JSON transiently. RTDB rules keep `params/$param <= 80` for all normal commands and allow `length === 1368` strictly for `SET_OLED_IMAGE`'s `params/image` field with a Base64 + `sha256` + `128×64` check. Single atomic transfer was chosen over 4-chunk transfer because it uses 5× fewer TLS/RTDB requests, avoids partial/orphaned chunk state, and keeps cloud upload around ~1.5–2 s.
+`text`: ≤ 63 printable ASCII chars (in `TEAM` mode, empty uses the built-in 5-member list; otherwise `;`/`,`-separated names). `durationS` 0 (permanent) … 3600. After expiry → `AUTO` (shown as **Live** in the app UI, rotating Stages, Sensors, Network/Cloud, and Alerts pages). Custom image upload (`SET_OLED_IMAGE` / `IMAGE`) was removed to simplify exhibition operation and keep firmware/cloud payloads lean.
 
 ### 2.10 `heartbeat`
 ```json

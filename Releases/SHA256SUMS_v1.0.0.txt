@@ -1,0 +1,3 @@
+9f91a212d47822543ea99171dd84514dda9b821480150e0d8d7f4c4cfb879852  Android/SmartWasteToWealth-v1.0.0.apk
+dd26d13bb8209fbc5aaf292f632dbb6c2fa075e22137a0b45e978c7288c12395  Windows/SmartWasteToWealth-v1.0.0-windows-x64.zip
+d83268907ea188f26d83a1e8dd85d023462eebf3029729b3c772510b1381d7a8  ESP32/SmartWasteToWealth-v1.0.0-esp32_main-firmware.bin

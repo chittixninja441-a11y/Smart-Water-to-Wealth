@@ -124,8 +124,6 @@ void writeStatusPayload(const TelemetrySnapshot& s,
     disp["i2cAddress"] = "";
   }
   disp["detected"] = s.display.detected;
-  disp["hasImage"] = s.display.hasImage;
-  disp["imageHash"] = s.display.imageHash;
   disp["appliedAt"] = s.display.appliedAt;
   disp["revision"] = s.display.revision;
 
@@ -476,7 +474,7 @@ void LocalServer::onCommand() {
   static CommandInput cmd;
   parseCommandJson(doc.as<JsonObjectConst>(), true, pairId, devId,
                    deps_.wifi->nowEpochMs(), static_cast<uint64_t>(millis()),
-                   cmd, deps_.cmdProc);
+                   cmd);
 
   static CommandAck ack;
   ack = CommandAck{};

@@ -169,7 +169,7 @@ void main() {
         expect(putBody!['senderRole'], 'operator');
         expect(putBody!['source'], 'cloud');
         expect(putBody!['deviceId'], 'w2w-esp32-01');
-        expect(putBody!['ttlMs'], 20000);
+        expect(putBody!['ttlMs'], AppConfig.emergencyCommandTtlMs);
         expect(putBody!['priority'], 10);
         expect(patchBody, isNotNull);
 

@@ -189,40 +189,62 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       appPreferencesProvider.select((p) => p.firebaseConfig.isConfigured),
     );
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 820;
-            return Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(AppSpacing.md),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: isWide ? 880 : 440),
-                  child: isWide
-                      ? Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(child: _buildBrandHero(context)),
-                            const SizedBox(width: AppSpacing.lg),
-                            Expanded(
-                              child: _buildFormCard(context, auth, configured),
-                            ),
-                          ],
-                        )
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildBrandHero(context, compact: true),
-                            const SizedBox(height: AppSpacing.md),
-                            _buildFormCard(context, auth, configured),
-                          ],
-                        ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(
+            child: Center(
+              child: Opacity(
+                opacity: isDark ? 0.065 : 0.085,
+                child: FractionallySizedBox(
+                  widthFactor: 0.72,
+                  heightFactor: 0.72,
+                  child: Image.asset(
+                    AppConfig.emblemAssetPath,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          ),
+          SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 820;
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: isWide ? 880 : 440),
+                      child: isWide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(child: _buildBrandHero(context)),
+                                const SizedBox(width: AppSpacing.lg),
+                                Expanded(
+                                  child: _buildFormCard(context, auth, configured),
+                                ),
+                              ],
+                            )
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildBrandHero(context, compact: true),
+                                const SizedBox(height: AppSpacing.md),
+                                _buildFormCard(context, auth, configured),
+                              ],
+                            ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

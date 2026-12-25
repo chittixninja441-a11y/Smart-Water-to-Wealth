@@ -7,7 +7,7 @@ class AppConfig {
   // Branding & exhibition metadata
   static const String appName = 'Smart Waste-to-Wealth';
   static const String appTagline = 'IoT Waste Valorization Console';
-  static const String appVersionFallback = '4.0.0';
+  static const String appVersionFallback = '1.0.0';
   static const String appBuildFallback = '1';
   static const String developerName = 'Code with Akki';
   static const String collegeName =
@@ -27,7 +27,7 @@ class AppConfig {
     'MD. Kaif',
   ];
 
-  // Exact v4.0.0 legacy default list used solely to migrate phones that never
+  // Exact legacy default list used solely to migrate phones that never
   // customized their team list (custom lists are never overwritten).
   static const List<String> legacyDefaultTeamMembers = [
     'Siddhika Tiwari',
@@ -92,8 +92,8 @@ class AppConfig {
   static const Duration localPollInterval = Duration(seconds: 2);
 
   // Command & telemetry defaults (DATABASE_SCHEMA §2)
-  static const int defaultCommandTtlMs = 15000;
-  static const int emergencyCommandTtlMs = 20000;
+  static const int defaultCommandTtlMs = 25000;
+  static const int emergencyCommandTtlMs = 30000;
   static const int maxHistoryPoints = 300;
   static const int oledMaxTextLength = 63;
   static const int oledMaxDurationS = 3600;

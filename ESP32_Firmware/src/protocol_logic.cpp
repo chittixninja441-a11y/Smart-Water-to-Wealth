@@ -97,47 +97,6 @@ size_t sanitizePrintableAscii(const char* in, char* out, size_t outSize,
   return o;
 }
 
-namespace {
-int b64Value(unsigned char c) {
-  if (c >= 'A' && c <= 'Z') return c - 'A';
-  if (c >= 'a' && c <= 'z') return (c - 'a') + 26;
-  if (c >= '0' && c <= '9') return (c - '0') + 52;
-  if (c == '+') return 62;
-  if (c == '/') return 63;
-  return -1;
-}
-}  // namespace
-
-bool decodeOledImageBase64Strict(const char* b64,
-                                 uint8_t outBytes[kOledImageBytes]) {
-  if (!b64 || !outBytes) return false;
-  size_t len = 0;
-  while (len <= kOledImageB64Len && b64[len] != '\0') ++len;
-  if (len != kOledImageB64Len) return false;
-  if (b64[kOledImageB64Len - 2] != '=' || b64[kOledImageB64Len - 1] != '=') {
-    return false;
-  }
-
-  size_t outIdx = 0;
-  // First 341 full 4-char groups -> 341 * 3 = 1023 bytes.
-  for (size_t i = 0; i < kOledImageB64Len - 4; i += 4) {
-    const int v0 = b64Value(static_cast<unsigned char>(b64[i]));
-    const int v1 = b64Value(static_cast<unsigned char>(b64[i + 1]));
-    const int v2 = b64Value(static_cast<unsigned char>(b64[i + 2]));
-    const int v3 = b64Value(static_cast<unsigned char>(b64[i + 3]));
-    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return false;
-    outBytes[outIdx++] = static_cast<uint8_t>((v0 << 2) | (v1 >> 4));
-    outBytes[outIdx++] = static_cast<uint8_t>(((v1 & 0x0F) << 4) | (v2 >> 2));
-    outBytes[outIdx++] = static_cast<uint8_t>(((v2 & 0x03) << 6) | v3);
-  }
-  // Final group: 2 data chars + "==" -> 1 byte (lower 4 bits of v1 must be 0).
-  const int v0 = b64Value(static_cast<unsigned char>(b64[kOledImageB64Len - 4]));
-  const int v1 = b64Value(static_cast<unsigned char>(b64[kOledImageB64Len - 3]));
-  if (v0 < 0 || v1 < 0 || (v1 & 0x0F) != 0) return false;
-  outBytes[outIdx++] = static_cast<uint8_t>((v0 << 2) | (v1 >> 4));
-  return outIdx == kOledImageBytes;
-}
-
 bool isValidCommandId(const char* id) {
   // Regex: ^c[0-9]{10,14}-[0-9a-f]{8}$
   if (!id || id[0] != 'c') return false;
@@ -1057,10 +1016,6 @@ CommandExecResult CommandCore::process(const CommandInput& cmd,
       return reject(CommandStatus::REJECTED, CommandError::INVALID_PARAMS,
                     "durationS must be 0..3600");
     }
-    if (cmd.displayMode == DisplayMode::IMAGE && !display.hasImage) {
-      return reject(CommandStatus::REJECTED, CommandError::INVALID_PARAMS,
-                    "no custom image stored on device");
-    }
     display.mode = cmd.displayMode;
     if (cmd.hasDisplayText) {
       sanitizePrintableAscii(cmd.displayText, display.text,
@@ -1083,37 +1038,6 @@ CommandExecResult CommandCore::process(const CommandInput& cmd,
     ack.error = CommandError::NONE;
     snprintf(ack.result, sizeof(ack.result), "display mode %s",
              toString(display.mode));
-    return out;
-  }
-
-  if (cmd.action == CommandAction::SET_OLED_IMAGE) {
-    const bool authorized = cmd.fromLocal || strEq(cmd.senderRole, "admin") ||
-                            strEq(cmd.senderRole, "operator");
-    if (!authorized) {
-      return reject(CommandStatus::REJECTED, CommandError::UNAUTHORIZED,
-                    "admin or operator role required for OLED image upload");
-    }
-    if (cmd.oledImageBusy) {
-      return reject(CommandStatus::REJECTED, CommandError::BUSY,
-                    "another OLED image upload is in progress");
-    }
-    if (!cmd.hasOledImage || cmd.oledImageInvalid ||
-        cmd.imageWidth != static_cast<int32_t>(kOledImageWidth) ||
-        cmd.imageHeight != static_cast<int32_t>(kOledImageHeight) ||
-        !cmd.oledImageHashMatch || cmd.imageTicket == 0) {
-      return reject(CommandStatus::REJECTED, CommandError::INVALID_PARAMS,
-                    "invalid OLED image size, base64 data, or checksum");
-    }
-    if (cmd.hasDisplayDuration &&
-        (cmd.displayDurationS < 0 || cmd.displayDurationS > 3600)) {
-      return reject(CommandStatus::REJECTED, CommandError::INVALID_PARAMS,
-                    "durationS must be 0..3600");
-    }
-    fx.applyOledImage = true;
-    fx.oledImageTicket = cmd.imageTicket;
-    ack.status = CommandStatus::EXECUTED;
-    ack.error = CommandError::NONE;
-    copyStr(ack.result, sizeof(ack.result), "OLED image applied");
     return out;
   }
 

@@ -19,7 +19,7 @@ bool jsonIsNum(const JsonVariantConst& v) {
 bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
                       const char* localPairId, const char* defaultDeviceId,
                       uint64_t nowEpochMs, uint64_t nowMonoMs64,
-                      CommandInput& out, CommandProcessor* imgProc) {
+                      CommandInput& out) {
   out = CommandInput{};
   out.fromLocal = fromLocal;
   out.firstSeenMonoMs = nowMonoMs64;
@@ -127,27 +127,6 @@ bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
         out.hasBuzzerTestPattern = true;
         out.buzzerTestPattern = tp;
         out.buzzerTestStop = isStop;
-      }
-    }
-
-    if (out.action == CommandAction::SET_OLED_IMAGE) {
-      out.hasOledImage = true;
-      const char* imgB64 = params["image"].is<const char*>()
-                               ? params["image"].as<const char*>()
-                               : nullptr;
-      const char* sha = params["sha256"].is<const char*>()
-                            ? params["sha256"].as<const char*>()
-                            : nullptr;
-      const int32_t w = jsonIsInt(params["width"])
-                            ? params["width"].as<int32_t>()
-                            : 0;
-      const int32_t h = jsonIsInt(params["height"])
-                            ? params["height"].as<int32_t>()
-                            : 0;
-      if (imgProc != nullptr) {
-        imgProc->stageOledImage(imgB64, sha, w, h, out);
-      } else {
-        out.oledImageInvalid = true;
       }
     }
 
@@ -278,92 +257,6 @@ void CommandProcessor::begin(const char* deviceId, const HwCapabilities& caps) {
   if (!cloudAckQueue_) {
     cloudAckQueue_ = xQueueCreate(COMMAND_QUEUE_LEN, sizeof(CommandAck));
   }
-  if (!imageMutex_) {
-    imageMutex_ = xSemaphoreCreateMutex();
-  }
-}
-
-bool CommandProcessor::stageOledImage(const char* b64,
-                                      const char* expectedSha256,
-                                      int32_t width, int32_t height,
-                                      CommandInput& cmd) {
-  cmd.imageWidth = width;
-  cmd.imageHeight = height;
-  if (!b64 || !expectedSha256 ||
-      width != static_cast<int32_t>(kOledImageWidth) ||
-      height != static_cast<int32_t>(kOledImageHeight) ||
-      !isValidHexString(expectedSha256, 64)) {
-    cmd.oledImageInvalid = true;
-    return false;
-  }
-  if (!imageMutex_) {
-    cmd.oledImageBusy = true;
-    return false;
-  }
-  xSemaphoreTake(imageMutex_, portMAX_DELAY);
-  if (imageStaged_) {
-    cmd.oledImageBusy = true;
-    xSemaphoreGive(imageMutex_);
-    return false;
-  }
-  bool ok = decodeOledImageBase64Strict(b64, stagedImage_);
-  char actualHash[65] = "";
-  if (ok) {
-    ok = sha256Hex(stagedImage_, kOledImageBytes, actualHash) &&
-         ctEqualHexLower(actualHash, expectedSha256);
-  }
-  if (!ok) {
-    memset(stagedImage_, 0, sizeof(stagedImage_));
-    cmd.oledImageInvalid = true;
-    xSemaphoreGive(imageMutex_);
-    return false;
-  }
-  if (nextImageTicket_ == 0) nextImageTicket_ = 1;
-  imageTicket_ = nextImageTicket_++;
-  copyStr(stagedImageHash_, sizeof(stagedImageHash_), actualHash);
-  imageStaged_ = true;
-  cmd.imageTicket = imageTicket_;
-  cmd.oledImageHashMatch = true;
-  xSemaphoreGive(imageMutex_);
-  return true;
-}
-
-void CommandProcessor::releaseOledImageTicket(uint32_t ticket) {
-  if (ticket == 0 || !imageMutex_) return;
-  xSemaphoreTake(imageMutex_, portMAX_DELAY);
-  if (imageStaged_ && imageTicket_ == ticket) {
-    imageStaged_ = false;
-    imageTicket_ = 0;
-    stagedImageHash_[0] = '\0';
-  }
-  xSemaphoreGive(imageMutex_);
-}
-
-bool CommandProcessor::applyStagedOledImage(uint32_t ticket,
-                                            ConfigManager& cfg,
-                                            OledManager& oled,
-                                            DisplayState& display,
-                                            bool& outWroteFlash) {
-  outWroteFlash = false;
-  if (ticket == 0 || !imageMutex_) return false;
-  xSemaphoreTake(imageMutex_, portMAX_DELAY);
-  if (!imageStaged_ || imageTicket_ != ticket) {
-    xSemaphoreGive(imageMutex_);
-    return false;
-  }
-  bool ok = cfg.saveOledImage(stagedImage_, stagedImageHash_, outWroteFlash);
-  if (ok) {
-    if (outWroteFlash || !oled.hasCustomImage()) {
-      oled.setCustomImage(stagedImage_);
-    }
-    display.hasImage = true;
-    copyStr(display.imageHash, sizeof(display.imageHash), stagedImageHash_);
-  }
-  imageStaged_ = false;
-  imageTicket_ = 0;
-  stagedImageHash_[0] = '\0';
-  xSemaphoreGive(imageMutex_);
-  return ok;
 }
 
 bool CommandProcessor::enqueueCloud(const CommandInput& cmd) {
@@ -372,14 +265,9 @@ bool CommandProcessor::enqueueCloud(const CommandInput& cmd) {
     return xQueueSend(estopQueue_, &cmd, 0) == pdTRUE;
   }
   if (!cmdQueue_) {
-    releaseOledImageTicket(cmd.imageTicket);
     return false;
   }
-  if (xQueueSend(cmdQueue_, &cmd, 0) != pdTRUE) {
-    releaseOledImageTicket(cmd.imageTicket);
-    return false;
-  }
-  return true;
+  return xQueueSend(cmdQueue_, &cmd, 0) == pdTRUE;
 }
 
 bool CommandProcessor::popCloudAck(CommandAck& outAck) {
@@ -487,29 +375,6 @@ void CommandProcessor::applyEffects(
                           : BuzzerTestPattern::NONE));
     shared.markReportedDirty();
   }
-  if (fx.applyOledImage) {
-    bool wroteFlash = false;
-    if (applyStagedOledImage(fx.oledImageTicket, cfg, oled, display,
-                             wroteFlash)) {
-      display.mode = DisplayMode::IMAGE;
-      display.durationS = cmd.hasDisplayDuration
-                              ? static_cast<uint32_t>(cmd.displayDurationS)
-                              : 0;
-      display.appliedAt = nowEpochMs;
-      display.appliedMonoMs = nowMonoMs;
-      display.revision++;
-      cfg.saveDisplayConfig(display);
-      shared.markDisplayDirty();
-      copyStr(ack.result, sizeof(ack.result),
-              wroteFlash ? "OLED image saved & displayed"
-                         : "OLED image displayed (unchanged, flash skipped)");
-    } else {
-      ack.status = CommandStatus::REJECTED;
-      ack.error = CommandError::BUSY;
-      copyStr(ack.result, sizeof(ack.result),
-              "failed to persist OLED image; kept previous image");
-    }
-  }
   if (fx.settingsChanged) {
     cfg.saveSettings(settings);
     shared.markSettingsDirty();
@@ -522,6 +387,9 @@ void CommandProcessor::applyEffects(
     reported.ts = nowEpochMs;
     shared.markReportedDirty();
   }
+  (void)cmd;
+  (void)ack;
+  (void)oled;
   (void)sender;
 }
 
@@ -593,7 +461,6 @@ void CommandProcessor::processPending(
     applyEffects(res.effects, prio, res.ack, tc.nowMonoMs, tc.nowEpochMs,
                  prio.sender, reported, settings, display, motors, relays,
                  buzzer, oled, safety, cfg, shared);
-    if (prio.imageTicket != 0) releaseOledImageTicket(prio.imageTicket);
     if (!prio.fromLocal && cloudAckQueue_) {
       xQueueSend(cloudAckQueue_, &res.ack, 0);
     }
@@ -616,7 +483,6 @@ void CommandProcessor::processPending(
     applyEffects(res.effects, cmd, res.ack, tc.nowMonoMs, tc.nowEpochMs,
                  cmd.sender, reported, settings, display, motors, relays,
                  buzzer, oled, safety, cfg, shared);
-    if (cmd.imageTicket != 0) releaseOledImageTicket(cmd.imageTicket);
     if (!cmd.fromLocal && cloudAckQueue_) {
       xQueueSend(cloudAckQueue_, &res.ack, 0);
     }
@@ -649,7 +515,6 @@ void CommandProcessor::executeLocalSync(
   applyEffects(res.effects, cmd, res.ack, tc.nowMonoMs, tc.nowEpochMs,
                cmd.sender, reported, settings, display, motors, relays, buzzer,
                oled, safety, cfg, shared);
-  if (cmd.imageTicket != 0) releaseOledImageTicket(cmd.imageTicket);
   outAck = res.ack;
   if (outAck.mirrorToCloud) {
     shared.pushAckMirror(outAck);

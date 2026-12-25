@@ -11,7 +11,6 @@ import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/connectivity_banner.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/status_pill.dart';
-import 'voice_control_card.dart';
 
 class ControlsScreen extends ConsumerStatefulWidget {
   const ControlsScreen({super.key});
@@ -246,9 +245,6 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
         const SizedBox(height: 12),
 
         // Buzzer Control & Test Card
-        const VoiceControlCard(),
-        const SizedBox(height: 12),
-
         SectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

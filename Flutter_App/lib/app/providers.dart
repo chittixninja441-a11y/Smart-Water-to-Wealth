@@ -419,6 +419,40 @@ final lastCommandFeedbackProvider =
       LastCommandFeedbackNotifier.new,
     );
 
+/// Live in-session event item for stage changes, alerts, and network transitions.
+class LiveEventEntry {
+  final DateTime timestamp;
+  final String category; // STAGE | ALERT | NETWORK | OLED
+  final String title;
+  final String detail;
+  final String severity; // INFO | WARNING | CRITICAL
+
+  const LiveEventEntry({
+    required this.timestamp,
+    required this.category,
+    required this.title,
+    required this.detail,
+    this.severity = 'INFO',
+  });
+}
+
+class LiveActivityFeedNotifier extends Notifier<List<LiveEventEntry>> {
+  @override
+  List<LiveEventEntry> build() => const [];
+
+  void addEvent(LiveEventEntry entry) {
+    final next = [entry, ...state];
+    state = List.unmodifiable(next.length > 60 ? next.sublist(0, 60) : next);
+  }
+
+  void clear() => state = const [];
+}
+
+final liveActivityFeedProvider =
+    NotifierProvider<LiveActivityFeedNotifier, List<LiveEventEntry>>(
+      LiveActivityFeedNotifier.new,
+    );
+
 /// Tracks command lock keys currently in flight so buttons show "Sending..."
 /// immediately and ignore double taps until the ESP32 acknowledges.
 class InFlightCommandsNotifier extends Notifier<Set<String>> {

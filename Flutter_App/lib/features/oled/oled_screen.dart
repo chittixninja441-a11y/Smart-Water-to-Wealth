@@ -1,4 +1,5 @@
-import 'package:file_picker/file_picker.dart';
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,7 +8,7 @@ import '../../core/config/app_config.dart';
 import '../../core/constants/protocol_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
-import '../../core/utils/oled_image_converter.dart';
+import '../../domain/models/connection_status.dart';
 import '../../domain/models/device_snapshot.dart';
 import '../../domain/models/display_state.dart';
 import '../../shared/widgets/command_helper.dart';
@@ -15,10 +16,29 @@ import '../../shared/widgets/connectivity_banner.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/status_pill.dart';
 
-/// Optional test hook allowing widget tests to supply an in-memory decoded
-/// image without launching a native file dialog.
-final oledImagePickerOverrideProvider =
-    Provider<Future<DecodedOledSource?> Function()?>((_) => null);
+/// Phosphor tint options for the in-app OLED preview mockup.
+enum OledPreviewSkin {
+  cyan('Ice Cyan', Color(0xFF7CE8FF), Color(0xFF040B12)),
+  emerald('Eco Green', Color(0xFF4ADE80), Color(0xFF041009)),
+  amber('Amber', Color(0xFFFCD34D), Color(0xFF120C03)),
+  white('Pure White', Color(0xFFF8FAFC), Color(0xFF080A0D));
+
+  final String label;
+  final Color pixel;
+  final Color bg;
+  const OledPreviewSkin(this.label, this.pixel, this.bg);
+}
+
+/// Pages rotated by the ESP32 OLED during `Live` (`AUTO`) mode.
+enum OledLivePage {
+  stages('Stages'),
+  sensors('Sensors'),
+  network('Network'),
+  alerts('Alerts');
+
+  final String label;
+  const OledLivePage(this.label);
+}
 
 class OledScreen extends ConsumerStatefulWidget {
   const OledScreen({super.key});
@@ -28,21 +48,49 @@ class OledScreen extends ConsumerStatefulWidget {
 }
 
 class _OledScreenState extends ConsumerState<OledScreen> {
+  static const List<String> _presets = [
+    'Welcome to LCIT',
+    'Dept of Chemistry',
+    'Live Demo Active',
+    'Safety First',
+  ];
+
   DisplayMode _selectedMode = DisplayMode.auto;
+  OledPreviewSkin _skin = OledPreviewSkin.cyan;
+  OledLivePage _livePage = OledLivePage.stages;
+  bool _autoRotatePreview = true;
   final _textCtrl = TextEditingController();
-  double _durationS = 30;
+  double _durationS = 0;
   int _teamPreviewPage = 0;
   bool _initialized = false;
-  DecodedOledSource? _decodedSource;
-  OledBitmap? _customBitmap;
-  double _threshold = 128;
-  bool _invertImage = false;
-  bool _pickingImage = false;
+  Timer? _rotateTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncRotateTimer();
+  }
 
   @override
   void dispose() {
+    _rotateTimer?.cancel();
     _textCtrl.dispose();
     super.dispose();
+  }
+
+  void _syncRotateTimer() {
+    _rotateTimer?.cancel();
+    _rotateTimer = null;
+    if (!_autoRotatePreview) return;
+    _rotateTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted) return;
+      if (_selectedMode == DisplayMode.auto) {
+        setState(() {
+          const pages = OledLivePage.values;
+          _livePage = pages[(_livePage.index + 1) % pages.length];
+        });
+      }
+    });
   }
 
   /// Encodes custom team names for `SET_DISPLAY` `TEAM` mode (<= 63 ASCII chars).
@@ -66,124 +114,46 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     return buffer.toString();
   }
 
-  Future<void> _showTeamOnOled(List<String> team) async {
+  Future<void> _sendMode(DisplayMode mode, {String? text, int? durationS}) async {
+    final team = ref.read(appPreferencesProvider).teamMembers;
+    final dur = durationS ?? _durationS.round();
+    final rawText = text ?? _textCtrl.text;
+    final payload = mode == DisplayMode.team
+        ? (rawText.trim().isEmpty
+              ? _encodeTeamPayload(team)
+              : sanitizeOledText(rawText, maxLength: AppConfig.oledMaxTextLength))
+        : (mode == DisplayMode.logo ||
+                  mode == DisplayMode.auto ||
+                  mode == DisplayMode.developer ||
+                  mode == DisplayMode.telemetry ||
+                  mode == DisplayMode.alerts
+              ? ''
+              : sanitizeOledText(
+                  rawText,
+                  maxLength: AppConfig.oledMaxTextLength,
+                ));
+
     setState(() {
-      _selectedMode = DisplayMode.team;
-      _teamPreviewPage = 0;
+      _selectedMode = mode;
+      if (durationS != null) _durationS = durationS.toDouble();
+      if (mode == DisplayMode.team) _teamPreviewPage = 0;
     });
-    final payload = _encodeTeamPayload(team);
+
     await dispatchCommandWithFeedback(
       context,
       ref,
       action: ProtocolActions.setDisplay,
       params: {
-        'mode': DisplayMode.team.wireValue,
+        'mode': mode.wireValue,
         'text': payload,
-        'durationS': _durationS.round(),
-      },
-    );
-  }
-
-  Future<void> _pickImage() async {
-    if (_pickingImage) return;
-    setState(() => _pickingImage = true);
-    try {
-      final override = ref.read(oledImagePickerOverrideProvider);
-      final DecodedOledSource? src;
-      if (override != null) {
-        src = await override();
-      } else {
-        final file = await FilePicker.pickFile(
-          dialogTitle: 'Select image for 128×64 OLED',
-          type: FileType.image,
-        );
-        if (file == null) return;
-        final bytes = await file.readAsBytes();
-        src = await DecodedOledSource.decode(bytes, fileName: file.name);
-      }
-      if (src == null || !mounted) return;
-      final bmp = src.toBitmap(
-        threshold: _threshold.round(),
-        invert: _invertImage,
-      );
-      setState(() {
-        _decodedSource = src;
-        _customBitmap = bmp;
-        _selectedMode = DisplayMode.image;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text('Could not load image: $e'),
-          backgroundColor: AppColors.emergency,
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _pickingImage = false);
-    }
-  }
-
-  void _rebuildBitmap() {
-    final src = _decodedSource;
-    if (src == null) return;
-    setState(() {
-      _customBitmap = src.toBitmap(
-        threshold: _threshold.round(),
-        invert: _invertImage,
-      );
-    });
-  }
-
-  Future<void> _sendImage() async {
-    final bmp = _customBitmap;
-    if (bmp == null) return;
-    setState(() => _selectedMode = DisplayMode.image);
-    await dispatchCommandWithFeedback(
-      context,
-      ref,
-      action: ProtocolActions.setOledImage,
-      params: {
-        'image': bmp.base64Data,
-        'sha256': bmp.sha256Hex,
-        'width': OledBitmap.width,
-        'height': OledBitmap.height,
-        'durationS': _durationS.round(),
-      },
-    );
-  }
-
-  Future<void> _restoreCollegeLogo() async {
-    setState(() {
-      _selectedMode = DisplayMode.logo;
-      _durationS = 0;
-    });
-    await dispatchCommandWithFeedback(
-      context,
-      ref,
-      action: ProtocolActions.setDisplay,
-      params: {
-        'mode': DisplayMode.logo.wireValue,
-        'text': '',
-        'durationS': 0,
+        'durationS': dur,
       },
     );
   }
 
   Future<void> _sendDisplay() async {
     final text = _textCtrl.text;
-    if (_selectedMode == DisplayMode.image &&
-        ref.read(deviceSnapshotProvider).value?.display.hasImage != true) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text('Upload an image first using "Send Image".'),
-          backgroundColor: AppColors.warning,
-        ),
-      );
-      return;
-    }
     if (_selectedMode != DisplayMode.team &&
-        _selectedMode != DisplayMode.image &&
         !isValidOledText(text, maxLength: AppConfig.oledMaxTextLength)) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
@@ -193,24 +163,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
       );
       return;
     }
-
-    final team = ref.read(appPreferencesProvider).teamMembers;
-    final payload = _selectedMode == DisplayMode.team
-        ? (text.trim().isEmpty
-              ? _encodeTeamPayload(team)
-              : sanitizeOledText(text, maxLength: AppConfig.oledMaxTextLength))
-        : sanitizeOledText(text, maxLength: AppConfig.oledMaxTextLength);
-
-    await dispatchCommandWithFeedback(
-      context,
-      ref,
-      action: ProtocolActions.setDisplay,
-      params: {
-        'mode': _selectedMode.wireValue,
-        'text': payload,
-        'durationS': _durationS.round(),
-      },
-    );
+    await _sendMode(_selectedMode);
   }
 
   @override
@@ -221,16 +174,14 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     final teamMembers = ref.watch(
       appPreferencesProvider.select((p) => p.teamMembers),
     );
+    final appVersion =
+        ref.watch(appVersionProvider).value ?? AppConfig.appVersionFallback;
     final display = snap.display;
     final ack = snap.latestAckForAction(ProtocolActions.setDisplay);
-    final imgAck = snap.latestAckForAction(ProtocolActions.setOledImage);
     final inFlight = ref.watch(inFlightCommandsProvider);
     final pending =
         snap.isActionPending(ProtocolActions.setDisplay) ||
         inFlight.contains(ProtocolActions.setDisplay);
-    final imgPending =
-        snap.isActionPending(ProtocolActions.setOledImage) ||
-        inFlight.contains(ProtocolActions.setOledImage);
 
     if (!_initialized && display.revision > 0) {
       _initialized = true;
@@ -241,12 +192,22 @@ class _OledScreenState extends ConsumerState<OledScreen> {
 
     final textValid =
         _selectedMode == DisplayMode.team ||
-        _selectedMode == DisplayMode.image ||
+        _selectedMode != DisplayMode.custom ||
         isValidOledText(_textCtrl.text, maxLength: AppConfig.oledMaxTextLength);
-    final modeReady = _selectedMode != DisplayMode.image || display.hasImage;
-    final canSend = role.canControl && snap.isLive && textValid && modeReady;
-    final canSendImage =
-        role.canControl && snap.isLive && _customBitmap != null && !imgPending;
+    final canSend = role.canControl && snap.isLive && textValid && !pending;
+    final teamVisibleOnOled = display.mode == DisplayMode.team;
+    final netLabel = switch (snap.connectionStatus.state) {
+      LivenessState.cloudConnected => 'Cloud Live',
+      LivenessState.localConnected => 'LAN Live',
+      LivenessState.reconnecting => 'Reconnecting',
+      _ => 'Offline',
+    };
+    final netColor = switch (snap.connectionStatus.state) {
+      LivenessState.cloudConnected => AppColors.running,
+      LivenessState.localConnected => AppColors.cyan,
+      LivenessState.reconnecting => AppColors.warning,
+      _ => AppColors.emergency,
+    };
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -256,393 +217,39 @@ class _OledScreenState extends ConsumerState<OledScreen> {
           const SizedBox(height: 12),
         ],
 
+        // Top Overview: Live OLED Preview + Display Mode & Message (with Team button!)
         LayoutBuilder(
           builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 780;
-            final previewCard = SectionCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SectionHeader(
-                    title: '128×64 Monochrome Preview',
-                    subtitle:
-                        'Simulated preview of the 1.3" SH1106 / SSD1306 OLED',
-                    icon: Icons.monitor_rounded,
-                    accent: AppColors.cyan,
-                  ),
-                  const SizedBox(height: 14),
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 420),
-                      child: OledPreviewWidget(
-                        mode: _selectedMode,
-                        customText: _textCtrl.text,
-                        durationS: _durationS.round(),
-                        snapshot: snap,
-                        teamMembers: teamMembers,
-                        teamPage: _teamPreviewPage,
-                        customBitmap: _customBitmap,
-                      ),
-                    ),
-                  ),
-                  if (_selectedMode == DisplayMode.team &&
-                      teamMembers.length > 2) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => setState(() {
-                            final total = (teamMembers.length + 1) ~/ 2;
-                            _teamPreviewPage =
-                                (_teamPreviewPage - 1 + total) % total;
-                          }),
-                          icon: const Icon(Icons.chevron_left_rounded, size: 18),
-                          label: const Text('Prev Page'),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => setState(() {
-                            final total = (teamMembers.length + 1) ~/ 2;
-                            _teamPreviewPage = (_teamPreviewPage + 1) % total;
-                          }),
-                          icon: const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                          ),
-                          label: const Text('Next Page'),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      StatusPill(
-                        label: display.detected
-                            ? 'Detected (${display.driver} @ ${display.i2cAddress})'
-                            : 'OLED Not Detected',
-                        color: display.detected
-                            ? AppColors.running
-                            : AppColors.warning,
-                        compact: true,
-                      ),
-                      StatusPill(
-                        label: 'Applied: ${display.mode.wireValue}',
-                        color: AppColors.cyan,
-                        compact: true,
-                      ),
-                      if (display.hasImage)
-                        const StatusPill(
-                          label: 'Custom Image Stored',
-                          color: AppColors.running,
-                          compact: true,
-                        ),
-                      if (display.appliedAtMs > 0)
-                        StatusPill(
-                          label: formatEpochMs(display.appliedAtMs),
-                          color: AppColors.darkTextMuted,
-                          compact: true,
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+            final isWide = constraints.maxWidth >= 820;
+            final previewCard = _buildPreviewCard(
+              context,
+              snap: snap,
+              display: display,
+              teamMembers: teamMembers,
+              teamVisibleOnOled: teamVisibleOnOled,
+              netLabel: netLabel,
+              netColor: netColor,
+              appVersion: appVersion,
             );
-
-            final controlsCard = SectionCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SectionHeader(
-                    title: 'Display Mode & Message',
-                    icon: Icons.tune_rounded,
-                    accent: AppColors.teal,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: DisplayMode.values.map((m) {
-                      return ChoiceChip(
-                        label: Text(m.label),
-                        selected: _selectedMode == m,
-                        onSelected: (_) => setState(() => _selectedMode = m),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _textCtrl,
-                    maxLength: AppConfig.oledMaxTextLength,
-                    maxLines: 2,
-                    decoration: InputDecoration(
-                      labelText: _selectedMode == DisplayMode.team
-                          ? 'Optional team override (; separated, blank = default 5)'
-                          : 'Custom OLED Text (printable ASCII)',
-                      hintText: _selectedMode == DisplayMode.team
-                          ? 'Leave blank to show all 5 team members'
-                          : 'Welcome to LCIT',
-                      errorText: textValid
-                          ? null
-                          : 'Use only printable ASCII characters (max 63).',
-                    ),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Text(
-                        'Duration',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: _durationS,
-                          min: 0,
-                          max: 3600,
-                          divisions: 60,
-                          label: _durationS == 0
-                              ? 'Permanent'
-                              : '${_durationS.round()} s',
-                          onChanged: (v) => setState(() => _durationS = v),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 78,
-                        child: Text(
-                          _durationS == 0
-                              ? 'Permanent'
-                              : '${_durationS.round()} s',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: (canSend && !pending) ? _sendDisplay : null,
-                      icon: pending
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.send_rounded),
-                      label: Text(pending ? 'Sending...' : 'Send SET_DISPLAY'),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      key: const Key('oled_show_team_button'),
-                      onPressed: (role.canControl && snap.isLive && !pending)
-                          ? () => _showTeamOnOled(teamMembers)
-                          : null,
-                      icon: const Icon(Icons.groups_rounded),
-                      label: Text(
-                        pending ? 'Sending...' : 'Show Team on OLED',
-                      ),
-                    ),
-                  ),
-                  if (ack != null) ...[
-                    const SizedBox(height: 10),
-                    StatusPill(
-                      label: '${ack.status}: ${ack.displayMessage}',
-                      color: ack.isExecuted
-                          ? AppColors.running
-                          : AppColors.emergency,
-                      compact: true,
-                    ),
-                  ],
-                ],
-              ),
+            final controlsCard = _buildControlsCard(
+              context,
+              snap: snap,
+              display: display,
+              roleCanControl: role.canControl,
+              canSend: canSend,
+              pending: pending,
+              textValid: textValid,
+              teamMembers: teamMembers,
+              teamVisibleOnOled: teamVisibleOnOled,
+              ack: ack,
             );
-
-            final imageCard = SectionCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SectionHeader(
-                    title: 'Custom Image on OLED',
-                    subtitle:
-                        '128×64 B&W (1024 B, aspect preserved, Android & Windows)',
-                    icon: Icons.image_rounded,
-                    accent: AppColors.cyan,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        key: const Key('oled_pick_image_button'),
-                        onPressed: _pickingImage ? null : _pickImage,
-                        icon: _pickingImage
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.photo_library_rounded),
-                        label: Text(
-                          _pickingImage ? 'Loading...' : 'Pick Image',
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        key: const Key('oled_restore_logo_button'),
-                        onPressed: (role.canControl && snap.isLive && !pending)
-                            ? _restoreCollegeLogo
-                            : null,
-                        icon: const Icon(Icons.restore_rounded),
-                        label: const Text('Restore College Logo'),
-                      ),
-                    ],
-                  ),
-                  if (_decodedSource != null && _customBitmap != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      '${_decodedSource!.fileName} (${_decodedSource!.width}×${_decodedSource!.height} → 128×64)',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 320),
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF040912),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: AppColors.cyan.withValues(alpha: 0.45),
-                            ),
-                          ),
-                          child: AspectRatio(
-                            aspectRatio: 2.0,
-                            child: OledBitmapPreview(bitmap: _customBitmap!),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Text(
-                          'Threshold',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        Expanded(
-                          child: Slider(
-                            key: const Key('oled_threshold_slider'),
-                            value: _threshold,
-                            min: 0,
-                            max: 255,
-                            divisions: 51,
-                            label: '${_threshold.round()}',
-                            onChanged: (v) {
-                              _threshold = v;
-                              _rebuildBitmap();
-                            },
-                          ),
-                        ),
-                        SizedBox(
-                          width: 36,
-                          child: Text(
-                            '${_threshold.round()}',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Invert Black / White',
-                            style: TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        Switch(
-                          key: const Key('oled_invert_switch'),
-                          value: _invertImage,
-                          onChanged: (v) {
-                            _invertImage = v;
-                            _rebuildBitmap();
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      key: const Key('oled_send_image_button'),
-                      onPressed: canSendImage ? _sendImage : null,
-                      icon: imgPending
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.upload_rounded),
-                      label: Text(
-                        imgPending ? 'Sending...' : 'Send Image to OLED',
-                      ),
-                    ),
-                  ),
-                  if (imgAck != null) ...[
-                    const SizedBox(height: 10),
-                    StatusPill(
-                      label: '${imgAck.status}: ${imgAck.displayMessage}',
-                      color: imgAck.isExecuted
-                          ? AppColors.running
-                          : AppColors.emergency,
-                      compact: true,
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Critical alerts (Gas, Temp, Emergency, Safe Mode) always override custom images. Device skips flash writes when the same image is re-sent.',
-                    style: TextStyle(fontSize: 11.5),
-                  ),
-                ],
-              ),
-            );
-
             if (isWide) {
-              return Column(
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: previewCard),
-                      const SizedBox(width: 12),
-                      Expanded(child: controlsCard),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  imageCard,
+                  Expanded(flex: 11, child: previewCard),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 10, child: controlsCard),
                 ],
               );
             }
@@ -651,66 +258,771 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                 previewCard,
                 const SizedBox(height: 12),
                 controlsCard,
-                const SizedBox(height: 12),
-                imageCard,
               ],
             );
           },
         ),
+
+        const SizedBox(height: 12),
+
+        // Bottom Live Status Strip: Stages, Sensors, Network & Cloud, Alerts
+        _buildLiveStatusGrid(
+          context,
+          snap: snap,
+          netLabel: netLabel,
+          netColor: netColor,
+          teamMembers: teamMembers,
+          teamVisibleOnOled: teamVisibleOnOled,
+          canSend: canSend,
+        ),
       ],
+    );
+  }
+
+  Widget _buildPreviewCard(
+    BuildContext context, {
+    required DeviceSnapshot snap,
+    required DisplayState display,
+    required List<String> teamMembers,
+    required bool teamVisibleOnOled,
+    required String netLabel,
+    required Color netColor,
+    required String appVersion,
+  }) {
+    final activeStages = snap.reportedState.activeOutputCount;
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: 'OLED Live Preview',
+            subtitle:
+                '128×64 monochrome display • ${display.mode.label} mode',
+            icon: Icons.monitor_rounded,
+            accent: _skin.pixel,
+            trailing: IconButton(
+              tooltip: _autoRotatePreview
+                  ? 'Pause live page rotation'
+                  : 'Resume live page rotation',
+              onPressed: () {
+                setState(() => _autoRotatePreview = !_autoRotatePreview);
+                _syncRotateTimer();
+              },
+              icon: Icon(
+                _autoRotatePreview
+                    ? Icons.pause_circle_outline_rounded
+                    : Icons.play_circle_outline_rounded,
+                color: _autoRotatePreview
+                    ? AppColors.running
+                    : AppColors.darkTextMuted,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: OledPreviewWidget(
+                mode: _selectedMode,
+                livePage: _livePage,
+                skin: _skin,
+                customText: _textCtrl.text,
+                durationS: _durationS.round(),
+                snapshot: snap,
+                teamMembers: teamMembers,
+                teamPage: _teamPreviewPage,
+                appVersion: appVersion,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Live page switcher tabs (mirrors physical ESP32 Live/AUTO rotation)
+          if (_selectedMode == DisplayMode.auto) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: OledLivePage.values.map((page) {
+                return ChoiceChip(
+                  label: Text(page.label),
+                  selected: _livePage == page,
+                  onSelected: (_) => setState(() => _livePage = page),
+                  visualDensity: VisualDensity.compact,
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+          ],
+
+          // Team pagination when previewing TEAM
+          if (_selectedMode == DisplayMode.team && teamMembers.length > 2) ...[
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    final total = (teamMembers.length + 1) ~/ 2;
+                    _teamPreviewPage = (_teamPreviewPage - 1 + total) % total;
+                  }),
+                  icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                  label: const Text('Prev Page'),
+                ),
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    final total = (teamMembers.length + 1) ~/ 2;
+                    _teamPreviewPage = (_teamPreviewPage + 1) % total;
+                  }),
+                  icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                  label: const Text('Next Page'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+
+          // Preview phosphor color themes
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Preview Style:',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              ...OledPreviewSkin.values.map((s) {
+                final selected = _skin == s;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => setState(() => _skin = s),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? s.pixel.withValues(alpha: 0.2)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: selected
+                            ? s.pixel
+                            : Theme.of(context).dividerColor,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: s.pixel,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          s.label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: selected
+                                ? FontWeight.w800
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Live OLED status pills
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              StatusPill(
+                label: display.detected
+                    ? '${display.driver} @ ${display.i2cAddress}'
+                    : 'OLED Not Detected',
+                color: display.detected ? AppColors.running : AppColors.warning,
+                icon: Icons.memory_rounded,
+                compact: true,
+              ),
+              StatusPill(
+                label: 'Active: ${display.mode.label}',
+                color: AppColors.cyan,
+                icon: Icons.visibility_rounded,
+                compact: true,
+              ),
+              StatusPill(
+                label: 'Stages: $activeStages/4 ON',
+                color: activeStages > 0
+                    ? AppColors.running
+                    : AppColors.darkTextMuted,
+                icon: Icons.power_rounded,
+                compact: true,
+              ),
+              StatusPill(
+                label: teamVisibleOnOled
+                    ? 'Team: ON OLED'
+                    : 'Team: Ready (${teamMembers.length})',
+                color: teamVisibleOnOled ? AppColors.gold : AppColors.teal,
+                icon: Icons.groups_rounded,
+                compact: true,
+              ),
+              StatusPill(
+                label: netLabel,
+                color: netColor,
+                icon: Icons.cloud_done_rounded,
+                compact: true,
+              ),
+              if (display.appliedAtMs > 0)
+                StatusPill(
+                  label: formatEpochMs(display.appliedAtMs),
+                  color: AppColors.darkTextMuted,
+                  compact: true,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControlsCard(
+    BuildContext context, {
+    required DeviceSnapshot snap,
+    required DisplayState display,
+    required bool roleCanControl,
+    required bool canSend,
+    required bool pending,
+    required bool textValid,
+    required List<String> teamMembers,
+    required bool teamVisibleOnOled,
+    required dynamic ack,
+  }) {
+    final durationOptions = const [
+      (0, 'Permanent'),
+      (30, '30s'),
+      (120, '2m'),
+      (300, '5m'),
+      (600, '10m'),
+    ];
+
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(
+            title: 'Display Mode & Message',
+            subtitle:
+                'Choose what appears on the physical OLED screen (alerts always override)',
+            icon: Icons.tune_rounded,
+            accent: AppColors.teal,
+          ),
+          const SizedBox(height: 12),
+
+          // Mode selector chips
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: DisplayMode.values.map((m) {
+              return ChoiceChip(
+                label: Text(m.label),
+                selected: _selectedMode == m,
+                onSelected: (_) => setState(() {
+                  _selectedMode = m;
+                  if (m == DisplayMode.team) _teamPreviewPage = 0;
+                }),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 14),
+
+          // Top Quick Actions directly inside Display Mode & Message (incl. Show Team on OLED!)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: canSend ? _sendDisplay : null,
+                icon: pending
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send_rounded, size: 18),
+                label: Text(pending ? 'Sending...' : 'Send to OLED'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('oled_show_team_button'),
+                onPressed: (roleCanControl && snap.isLive && !pending)
+                    ? () => _sendMode(DisplayMode.team, text: '')
+                    : null,
+                icon: Icon(
+                  Icons.groups_rounded,
+                  size: 18,
+                  color: teamVisibleOnOled ? AppColors.gold : null,
+                ),
+                label: Text(
+                  teamVisibleOnOled
+                      ? 'Team Shown on OLED'
+                      : 'Show Team on OLED',
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('oled_restore_logo_button'),
+                onPressed: (roleCanControl && snap.isLive && !pending)
+                    ? () => _sendMode(DisplayMode.logo, text: '', durationS: 0)
+                    : null,
+                icon: const Icon(Icons.eco_rounded, size: 18),
+                label: const Text('LCIT Logo'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // Text input for CUSTOM / TEAM override
+          if (_selectedMode == DisplayMode.custom ||
+              _selectedMode == DisplayMode.team) ...[
+            TextField(
+              controller: _textCtrl,
+              maxLength: AppConfig.oledMaxTextLength,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: _selectedMode == DisplayMode.team
+                    ? 'Optional team override (; separated, blank = default ${teamMembers.length})'
+                    : 'Custom OLED Message (printable ASCII)',
+                hintText: _selectedMode == DisplayMode.team
+                    ? 'Leave blank to show all ${teamMembers.length} team members'
+                    : 'Welcome to LCIT',
+                errorText: textValid
+                    ? null
+                    : 'Use only printable ASCII characters (max 63).',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            if (_selectedMode == DisplayMode.custom) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _presets.map((p) {
+                  return ActionChip(
+                    label: Text(p, style: const TextStyle(fontSize: 11.5)),
+                    onPressed: () => setState(() => _textCtrl.text = p),
+                    visualDensity: VisualDensity.compact,
+                  );
+                }).toList(),
+              ),
+            ],
+            const SizedBox(height: 12),
+          ] else ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                switch (_selectedMode) {
+                  DisplayMode.auto =>
+                    'Live mode cycles live pages on the OLED: Stages (Outputs), Sensors, Network & Cloud, and Alerts every 4 seconds.',
+                  DisplayMode.logo =>
+                    'Shows the built-in LCIT College monochrome emblem and label on the OLED.',
+                  DisplayMode.developer =>
+                    'Shows developer credit: ${AppConfig.developerName} • ${AppConfig.departmentName}.',
+                  DisplayMode.telemetry =>
+                    'Pins live MQ-2 gas, DHT11 temp/humidity, and turbidity readings on the OLED.',
+                  DisplayMode.alerts =>
+                    'Pins active safety alarms & fault codes on the OLED.',
+                  _ => '',
+                },
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          // Duration quick chips + fine slider
+          const Text(
+            'Display Duration',
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: durationOptions.map((opt) {
+              return ChoiceChip(
+                label: Text(opt.$2),
+                selected: _durationS.round() == opt.$1,
+                onSelected: (_) =>
+                    setState(() => _durationS = opt.$1.toDouble()),
+                visualDensity: VisualDensity.compact,
+              );
+            }).toList(),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  value: _durationS,
+                  min: 0,
+                  max: 3600,
+                  divisions: 60,
+                  label: _durationS == 0
+                      ? 'Permanent'
+                      : '${_durationS.round()} s',
+                  onChanged: (v) => setState(() => _durationS = v),
+                ),
+              ),
+              SizedBox(
+                width: 78,
+                child: Text(
+                  _durationS == 0 ? 'Permanent' : '${_durationS.round()} s',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          if (ack != null) ...[
+            const SizedBox(height: 8),
+            StatusPill(
+              label: '${ack.status}: ${ack.displayMessage}',
+              color: ack.isExecuted ? AppColors.running : AppColors.emergency,
+              compact: true,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveStatusGrid(
+    BuildContext context, {
+    required DeviceSnapshot snap,
+    required String netLabel,
+    required Color netColor,
+    required List<String> teamMembers,
+    required bool teamVisibleOnOled,
+    required bool canSend,
+  }) {
+    final tel = snap.telemetry;
+    final rep = snap.reportedState;
+    final gasText = snap.isLive && tel?.gas.raw != null
+        ? '${tel!.gas.raw} raw (${tel.gas.state})'
+        : (tel?.gas.isFault == true ? 'FAULT' : '--');
+    final tempText = snap.isLive && tel?.dht.tempC != null && !tel!.dht.isFault
+        ? '${tel.dht.tempC!.toStringAsFixed(1)} °C / ${tel.dht.humidity?.toStringAsFixed(0) ?? '--'}%'
+        : (tel?.dht.isFault == true ? 'FAULT' : '--');
+    final ntuText = snap.isLive && tel?.turbidity.ntu != null
+        ? '${tel!.turbidity.ntu!.toStringAsFixed(1)} NTU [SIM]'
+        : '--';
+    final alerts = snap.unacknowledgedActiveAlerts;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 900
+            ? 3
+            : (constraints.maxWidth >= 560 ? 2 : 1);
+        final w = (constraints.maxWidth - (cols - 1) * 12) / cols;
+
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            // Stages Status Card
+            SizedBox(
+              width: w,
+              child: SectionCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SectionHeader(
+                      title: 'Stage Outputs',
+                      icon: Icons.account_tree_rounded,
+                      accent: AppColors.running,
+                      trailing: TextButton(
+                        onPressed: canSend
+                            ? () {
+                                setState(() {
+                                  _selectedMode = DisplayMode.auto;
+                                  _livePage = OledLivePage.stages;
+                                });
+                              }
+                            : null,
+                        child: const Text('Preview'),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        StatusPill(
+                          label:
+                              'S1 ${rep.stage1.on ? 'ON ${rep.stage1.rampPct}%' : 'OFF'}',
+                          color: rep.stage1.on
+                              ? AppColors.running
+                              : AppColors.darkTextMuted,
+                          compact: true,
+                        ),
+                        StatusPill(
+                          label: 'S2 ${tel?.gas.state ?? 'MON'}',
+                          color: tel?.gas.isFault == true
+                              ? AppColors.emergency
+                              : AppColors.cyan,
+                          compact: true,
+                        ),
+                        StatusPill(
+                          label: 'S3 ${rep.stage3.on ? 'ON' : 'OFF'}',
+                          color: rep.stage3.on
+                              ? AppColors.running
+                              : AppColors.darkTextMuted,
+                          compact: true,
+                        ),
+                        StatusPill(
+                          label:
+                              'S4 ${rep.stage4.on ? 'ON ${rep.stage4.rampPct}%' : 'OFF'}',
+                          color: rep.stage4.on
+                              ? AppColors.running
+                              : AppColors.darkTextMuted,
+                          compact: true,
+                        ),
+                        StatusPill(
+                          label: 'S5 ${rep.stage5.on ? 'ON' : 'OFF'}',
+                          color: rep.stage5.on
+                              ? AppColors.running
+                              : AppColors.darkTextMuted,
+                          compact: true,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Rev #${rep.revision} • Lock: ${safetyLockLabel(rep.safetyLock)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Sensors & Alerts Status Card
+            SizedBox(
+              width: w,
+              child: SectionCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SectionHeader(
+                      title: 'Sensors & Alerts',
+                      icon: Icons.sensors_rounded,
+                      accent: alerts.isEmpty
+                          ? AppColors.cyan
+                          : AppColors.emergency,
+                      trailing: TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _selectedMode = DisplayMode.auto;
+                            _livePage = alerts.isEmpty
+                                ? OledLivePage.sensors
+                                : OledLivePage.alerts;
+                          });
+                        },
+                        child: const Text('Preview'),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'MQ-2 Gas: $gasText\nDHT11: $tempText\nTurbidity: $ntuText',
+                      style: const TextStyle(fontSize: 12, height: 1.5),
+                    ),
+                    const SizedBox(height: 6),
+                    StatusPill(
+                      label: alerts.isEmpty
+                          ? 'No Active Alerts'
+                          : '${alerts.length} Active Alert(s)',
+                      color: alerts.isEmpty
+                          ? AppColors.running
+                          : AppColors.emergency,
+                      compact: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Network, Cloud & Team Visibility Card
+            SizedBox(
+              width: w,
+              child: SectionCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SectionHeader(
+                      title: 'Network, Cloud & Team',
+                      icon: Icons.wifi_tethering_rounded,
+                      accent: netColor,
+                      trailing: TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _selectedMode = DisplayMode.auto;
+                            _livePage = OledLivePage.network;
+                          });
+                        },
+                        child: const Text('Preview'),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Link: $netLabel (${tel?.net.mode ?? snap.settings.connectionMode})\n'
+                      'IP: ${tel?.net.ip.isNotEmpty == true ? tel!.net.ip : '--'} • RSSI: ${tel?.net.rssi ?? 0} dBm\n'
+                      'Heap: ${tel?.heap ?? 0} B • Team: ${teamVisibleOnOled ? 'Displayed' : '${teamMembers.length} ready'}',
+                      style: const TextStyle(fontSize: 12, height: 1.5),
+                    ),
+                    const SizedBox(height: 6),
+                    StatusPill(
+                      label: tel?.net.cloud == true
+                          ? 'ESP32 Cloud: ONLINE'
+                          : 'ESP32 Cloud: OFF/WAIT',
+                      color: tel?.net.cloud == true
+                          ? AppColors.running
+                          : AppColors.warning,
+                      compact: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
 
-/// 128×64 monochrome OLED mockup widget.
+/// 128×64 monochrome OLED mockup widget faithfully mirroring ESP32 firmware pages.
 class OledPreviewWidget extends StatelessWidget {
   final DisplayMode mode;
+  final OledLivePage livePage;
+  final OledPreviewSkin skin;
   final String customText;
   final int durationS;
   final DeviceSnapshot snapshot;
   final List<String> teamMembers;
   final int teamPage;
-  final OledBitmap? customBitmap;
+  final String appVersion;
 
   const OledPreviewWidget({
     super.key,
     required this.mode,
+    this.livePage = OledLivePage.stages,
+    this.skin = OledPreviewSkin.cyan,
     required this.customText,
     required this.durationS,
     required this.snapshot,
     this.teamMembers = AppConfig.defaultTeamMembers,
     this.teamPage = 0,
-    this.customBitmap,
+    this.appVersion = AppConfig.appVersionFallback,
   });
 
   @override
   Widget build(BuildContext context) {
-    const pixel = Color(0xFF7CE8FF);
-    const bg = Color(0xFF040912);
+    final pixel = skin.pixel;
+    final hasCritical =
+        snapshot.isEmergencyLatched ||
+        snapshot.activeAlerts.any((a) => a.active && a.isCritical);
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(14),
+        color: skin.bg,
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: mode == DisplayMode.alerts && snapshot.isEmergencyLatched
+          color: hasCritical
               ? AppColors.emergency
-              : AppColors.cyan.withValues(alpha: 0.5),
-          width: 1.5,
+              : pixel.withValues(alpha: 0.55),
+          width: 1.8,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: (hasCritical ? AppColors.emergency : pixel)
+                .withValues(alpha: 0.16),
+            blurRadius: 18,
+            spreadRadius: 1,
+          ),
+        ],
       ),
       child: AspectRatio(
         aspectRatio: 2.0,
-        child: DefaultTextStyle(
-          style: const TextStyle(
-            fontFamily: 'monospace',
-            color: pixel,
-            height: 1.2,
+        child: MediaQuery.withNoTextScaling(
+          child: DefaultTextStyle(
+            style: TextStyle(
+              fontFamily: 'monospace',
+              color: pixel,
+              height: 1.2,
+            ),
+            child: _buildScreen(pixel),
           ),
-          child: _buildScreen(pixel),
         ),
       ),
+    );
+  }
+
+  Widget _header(String title, Color pixel) {
+    final tel = snapshot.telemetry;
+    final badge = tel?.net.cloud == true
+        ? 'CLD'
+        : (tel?.net.wifi == true ? 'LAN' : 'AP');
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              badge,
+              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        Divider(color: pixel.withValues(alpha: 0.45), height: 6),
+      ],
     );
   }
 
@@ -731,7 +1043,7 @@ class OledPreviewWidget extends StatelessWidget {
             const Text(
               AppConfig.shortCollegeLabel,
               style: TextStyle(
-                fontSize: 16,
+                fontSize: 15,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 4,
               ),
@@ -740,19 +1052,26 @@ class OledPreviewWidget extends StatelessWidget {
         );
 
       case DisplayMode.developer:
-        return const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text('Developed by', style: TextStyle(fontSize: 10)),
-            Text(
-              AppConfig.developerName,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-            ),
-            Divider(color: Color(0xFF337894), height: 10),
-            Text('M.Sc. Chemistry', style: TextStyle(fontSize: 12)),
-            Text('3rd Semester — LCIT', style: TextStyle(fontSize: 11.5)),
-          ],
+        return Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            border: Border.all(color: pixel.withValues(alpha: 0.6)),
+          ),
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('Developed by', style: TextStyle(fontSize: 9.5)),
+              SizedBox(height: 2),
+              Text(
+                AppConfig.developerName,
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+              ),
+              SizedBox(height: 4),
+              Text('M.Sc. Chemistry Sem 3', style: TextStyle(fontSize: 10.5)),
+              Text('Dept. of Chemistry — LCIT', style: TextStyle(fontSize: 10)),
+            ],
+          ),
         );
 
       case DisplayMode.team:
@@ -780,7 +1099,7 @@ class OledPreviewWidget extends StatelessWidget {
                 ),
               ],
             ),
-            const Divider(color: Color(0xFF337894), height: 6),
+            Divider(color: pixel.withValues(alpha: 0.45), height: 6),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -790,22 +1109,19 @@ class OledPreviewWidget extends StatelessWidget {
                     first,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11),
+                    style: const TextStyle(fontSize: 11.5),
                   ),
                   if (second != null)
                     Text(
                       second,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11),
+                      style: const TextStyle(fontSize: 11.5),
                     ),
                 ],
               ),
             ),
-            const Text(
-              'LCIT - Dept Chemistry',
-              style: TextStyle(fontSize: 9),
-            ),
+            const Text('LCIT - Dept Chemistry', style: TextStyle(fontSize: 9)),
           ],
         );
 
@@ -816,17 +1132,17 @@ class OledPreviewWidget extends StatelessWidget {
             Row(
               children: [
                 const Text(
-                  'CUSTOM',
+                  'MESSAGE',
                   style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800),
                 ),
                 const Spacer(),
                 Text(
                   durationS == 0 ? 'PERM' : '${durationS}s',
-                  style: const TextStyle(fontSize: 10),
+                  style: const TextStyle(fontSize: 9.5),
                 ),
               ],
             ),
-            const Divider(color: Color(0xFF337894), height: 6),
+            Divider(color: pixel.withValues(alpha: 0.45), height: 6),
             Expanded(
               child: Text(
                 customText.isEmpty ? '(No custom text)' : customText,
@@ -839,143 +1155,134 @@ class OledPreviewWidget extends StatelessWidget {
         );
 
       case DisplayMode.alerts:
-        final alerts = snapshot.unacknowledgedActiveAlerts;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              snapshot.isEmergencyLatched
-                  ? '!! EMERGENCY !!'
-                  : 'ALERTS (${alerts.length})',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: snapshot.isEmergencyLatched
-                    ? AppColors.emergency
-                    : pixel,
-              ),
-            ),
-            const Divider(color: Color(0xFF337894), height: 8),
-            Expanded(
-              child: Text(
-                alerts.isEmpty
-                    ? 'ALL CLEAR'
-                    : alerts.take(3).map((a) => '- ${a.type}').join('\n'),
-                style: const TextStyle(fontSize: 11.5),
-              ),
-            ),
-          ],
-        );
-
-      case DisplayMode.image:
-        if (customBitmap != null) {
-          return OledBitmapPreview(bitmap: customBitmap!);
-        }
-        return Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.image_outlined, color: pixel, size: 32),
-            const SizedBox(height: 6),
-            Text(
-              snapshot.display.hasImage
-                  ? 'Custom image stored on ESP32'
-                  : 'Pick an image below',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 10.5),
-            ),
-          ],
-        );
+        return _buildAlertsPage(pixel);
 
       case DisplayMode.telemetry:
+        return _buildSensorsPage(pixel);
+
       case DisplayMode.auto:
-        final tel = snapshot.telemetry;
-        final gas = tel?.gas.raw?.toString() ?? '--';
-        final temp = tel?.dht.tempC?.toStringAsFixed(1) ?? '--';
-        final hum = tel?.dht.humidity?.toStringAsFixed(0) ?? '--';
-        final act = snapshot.reportedState.activeOutputCount;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            Row(
-              children: [
-                Text(
-                  mode == DisplayMode.auto ? 'W2W AUTO' : 'W2W TELEMETRY',
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  snapshot.isLive ? 'LIVE' : 'WAIT',
-                  style: const TextStyle(fontSize: 9.5),
-                ),
-              ],
-            ),
-            const Divider(color: Color(0xFF337894), height: 4),
-            Text('TEMP : $temp C', style: const TextStyle(fontSize: 12)),
-            Text('HUM  : $hum %', style: const TextStyle(fontSize: 12)),
-            Text('GAS  : $gas raw', style: const TextStyle(fontSize: 12)),
-            Text('ACT  : $act/4  v4.0', style: const TextStyle(fontSize: 11)),
-          ],
-        );
+        return switch (livePage) {
+          OledLivePage.stages => _buildStagesPage(pixel),
+          OledLivePage.sensors => _buildSensorsPage(pixel),
+          OledLivePage.network => _buildNetworkPage(pixel),
+          OledLivePage.alerts => _buildAlertsPage(pixel),
+        };
     }
   }
-}
 
-/// Renders an exact 128×64 monochrome [OledBitmap] matching U8g2 `drawXBMP`.
-class OledBitmapPreview extends StatelessWidget {
-  final OledBitmap bitmap;
-  final Color pixelColor;
-
-  const OledBitmapPreview({
-    super.key,
-    required this.bitmap,
-    this.pixelColor = const Color(0xFF7CE8FF),
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _OledBitmapPainter(bitmap: bitmap, pixelColor: pixelColor),
-      size: const Size(128, 64),
+  Widget _buildStagesPage(Color pixel) {
+    final rep = snapshot.reportedState;
+    final tel = snapshot.telemetry;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _header('STAGES (OUTPUTS)', pixel),
+        Text(
+          'S1 MotA: ${rep.stage1.on ? 'ON  ${rep.stage1.rampPct}%' : 'OFF 0%'}',
+          style: const TextStyle(fontSize: 11.5),
+        ),
+        Text(
+          'S2 Gas : ${tel?.gas.state ?? 'WAIT'}',
+          style: const TextStyle(fontSize: 11.5),
+        ),
+        Text(
+          'S3 Pump: ${rep.stage3.on ? 'ON' : 'OFF'}',
+          style: const TextStyle(fontSize: 11.5),
+        ),
+        Text(
+          'S4 MotB: ${rep.stage4.on ? 'ON  ${rep.stage4.rampPct}%' : 'OFF 0%'}',
+          style: const TextStyle(fontSize: 11.5),
+        ),
+        Text(
+          'S5 LED:${rep.stage5.on ? 'ON' : 'OFF'}  REV:${rep.revision}',
+          style: const TextStyle(fontSize: 9.5),
+        ),
+      ],
     );
   }
-}
 
-class _OledBitmapPainter extends CustomPainter {
-  final OledBitmap bitmap;
-  final Color pixelColor;
-
-  const _OledBitmapPainter({required this.bitmap, required this.pixelColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final pxW = size.width / OledBitmap.width;
-    final pxH = size.height / OledBitmap.height;
-    final paint = Paint()..color = pixelColor;
-    for (var y = 0; y < OledBitmap.height; y++) {
-      final rowOff = y * OledBitmap.bytesPerRow;
-      for (var byteCol = 0; byteCol < OledBitmap.bytesPerRow; byteCol++) {
-        final byte = bitmap.xbmBytes[rowOff + byteCol];
-        if (byte == 0) continue;
-        final baseX = byteCol * 8;
-        for (var bit = 0; bit < 8; bit++) {
-          if ((byte & (1 << bit)) != 0) {
-            canvas.drawRect(
-              Rect.fromLTWH((baseX + bit) * pxW, y * pxH, pxW, pxH),
-              paint,
-            );
-          }
-        }
-      }
-    }
+  Widget _buildSensorsPage(Color pixel) {
+    final tel = snapshot.telemetry;
+    final gasRaw = tel?.gas.raw?.toString() ?? '--';
+    final gasPct = tel?.gas.pct?.toStringAsFixed(1) ?? '--';
+    final gasState = tel?.gas.state ?? 'WAIT';
+    final dhtLine = tel?.dht.isFault == false && tel?.dht.tempC != null
+        ? 'T:${tel!.dht.tempC!.toStringAsFixed(1)}C  H:${tel.dht.humidity?.toStringAsFixed(0) ?? '--'}%'
+        : 'DHT: ${tel?.dht.state ?? 'WAIT'}';
+    final ntuLine = tel?.turbidity.ntu != null
+        ? 'NTU: ${tel!.turbidity.ntu!.toStringAsFixed(1)} [SIM]'
+        : 'NTU: -- [SIM]';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _header('SENSORS', pixel),
+        Text('MQ2: $gasRaw ($gasPct%)', style: const TextStyle(fontSize: 11.5)),
+        Text('Gas: $gasState', style: const TextStyle(fontSize: 11.5)),
+        Text(dhtLine, style: const TextStyle(fontSize: 11.5)),
+        Text(ntuLine, style: const TextStyle(fontSize: 11.5)),
+      ],
+    );
   }
 
-  @override
-  bool shouldRepaint(covariant _OledBitmapPainter oldDelegate) {
-    return oldDelegate.bitmap.sha256Hex != bitmap.sha256Hex ||
-        oldDelegate.pixelColor != pixelColor;
+  Widget _buildNetworkPage(Color pixel) {
+    final tel = snapshot.telemetry;
+    final modeStr = tel?.net.mode ?? snapshot.settings.connectionMode;
+    final ipStr = tel?.net.ip.isNotEmpty == true ? tel!.net.ip : '0.0.0.0';
+    final wifiStr = tel?.net.wifi == true ? 'UP' : 'DOWN';
+    final rssi = tel?.net.rssi ?? 0;
+    final cloudStr = tel?.net.cloud == true
+        ? 'ONLINE'
+        : (snapshot.connectionStatus.isLive ? 'LOCAL' : 'WAIT');
+    final heap = tel?.heap ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        _header('NETWORK / CLOUD', pixel),
+        Text('Mode: $modeStr', style: const TextStyle(fontSize: 10.5)),
+        Text('IP: $ipStr', style: const TextStyle(fontSize: 10.5)),
+        Text('WiFi: $wifiStr  RSSI:$rssi', style: const TextStyle(fontSize: 10.5)),
+        Text('Cloud: $cloudStr', style: const TextStyle(fontSize: 10.5)),
+        Text('Heap:${heap}B  v$appVersion', style: const TextStyle(fontSize: 9.5)),
+      ],
+    );
+  }
+
+  Widget _buildAlertsPage(Color pixel) {
+    final alerts = snapshot.unacknowledgedActiveAlerts;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _header(
+          snapshot.isEmergencyLatched ? '!! EMERGENCY !!' : 'ALERTS',
+          pixel,
+        ),
+        Expanded(
+          child: alerts.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No Active Alerts',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: alerts
+                      .take(4)
+                      .map(
+                        (a) => Text(
+                          '! ${a.type}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                      )
+                      .toList(),
+                ),
+        ),
+      ],
+    );
   }
 }
