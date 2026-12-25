@@ -409,6 +409,21 @@
           "powerBudgetVerified": {
             ".validate": "newData.isBoolean()"
           },
+          "buzzer": {
+            ".validate": "newData.hasChildren()",
+            "silenced": {
+              ".validate": "newData.isBoolean()"
+            },
+            "silenceLeftS": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 300"
+            },
+            "testPattern": {
+              ".validate": "newData.isString() && newData.val().matches(/^(NONE|GAS|TEMP|EMERGENCY)$/)"
+            },
+            "$other": {
+              ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+            }
+          },
           "controlLease": {
             ".validate": "newData.hasChildren()",
             "source": {
@@ -755,7 +770,7 @@
           ".write": "(auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid) && !newData.exists()",
           "$commandId": {
             ".write": "((auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator')) && !data.exists() && newData.exists() && $deviceId.matches(/^[a-z0-9-]{3,32}$/)) || ((auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid) && !newData.exists())",
-            ".validate": "$commandId.matches(/^c[0-9]{10,14}-[0-9a-f]{8}$/) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority'])",
+            ".validate": "$commandId.matches(/^c[0-9]{10,14}-[0-9a-f]{8}$/) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority']) && (newData.child('action').val() !== 'TEST_BUZZER' || (newData.child('params/pattern').isString() && newData.child('params/pattern').val().matches(/^(GAS|TEMP|EMERGENCY|STOP)$/)))",
             "commandId": {
               ".validate": "newData.isString() && newData.val() === $commandId"
             },
@@ -772,7 +787,7 @@
               ".validate": "newData.isString() && newData.val() === 'cloud'"
             },
             "action": {
-              ".validate": "newData.isString() && newData.val().matches(/^(STAGE_SET|SET_SPEED|ALL_ON|ALL_OFF|EMERGENCY_STOP|EMERGENCY_RESET|SET_SETTINGS|SET_DISPLAY|SILENCE_BUZZER|PING)$/)"
+              ".validate": "newData.isString() && newData.val().matches(/^(STAGE_SET|SET_SPEED|ALL_ON|ALL_OFF|EMERGENCY_STOP|EMERGENCY_RESET|SET_SETTINGS|SET_DISPLAY|SILENCE_BUZZER|TEST_BUZZER|PING)$/)"
             },
             "params": {
               ".validate": "newData.hasChildren()",

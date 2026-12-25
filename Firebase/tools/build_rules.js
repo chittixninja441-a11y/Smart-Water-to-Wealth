@@ -25,7 +25,7 @@ const DEVICE_ID_RE = '/^[a-z0-9-]{3,32}$/';
 const COMMAND_ID_RE = '/^c[0-9]{10,14}-[0-9a-f]{8}$/';
 const ACK_ID_RE = '/^[A-Za-z0-9_-]{1,64}$/'; // cloud ids + local ids mirrored by the device
 const ACTIONS = ['STAGE_SET', 'SET_SPEED', 'ALL_ON', 'ALL_OFF', 'EMERGENCY_STOP', 'EMERGENCY_RESET',
-  'SET_SETTINGS', 'SET_DISPLAY', 'SILENCE_BUZZER', 'PING'];
+  'SET_SETTINGS', 'SET_DISPLAY', 'SILENCE_BUZZER', 'TEST_BUZZER', 'PING'];
 const ALERT_TYPES = ['GAS_HIGH', 'TEMP_HIGH', 'GAS_SENSOR_FAULT', 'DHT_FAULT', 'EMERGENCY_STOP',
   'FAILSAFE', 'MOTOR_TIMEOUT', 'SAFE_MODE'];
 
@@ -148,6 +148,12 @@ const rules = {
           emergency: bool,
           safetyLock: oneOf(['NONE', 'EMERGENCY', 'GAS', 'TEMP', 'SAFE_MODE']),
           powerBudgetVerified: bool,
+          buzzer: obj({
+            silenced: bool,
+            silenceLeftS: range(0, 300),
+            testPattern: oneOf(['NONE', 'GAS', 'TEMP', 'EMERGENCY']),
+            $other: lenientOther,
+          }),
           controlLease: obj({
             source: oneOf(['cloud', 'local', 'none']), holder: str(128), untilMs: num, $other: lenientOther,
           }),
@@ -232,7 +238,7 @@ const rules = {
           $commandId: {
             // create-only by operator/admin (no overwrite) | delete-only by the device
             '.write': `(${isOperator} && !data.exists() && newData.exists() && $deviceId.matches(${DEVICE_ID_RE})) || (${isDevice} && !newData.exists())`,
-            '.validate': `$commandId.matches(${COMMAND_ID_RE}) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority'])`,
+            '.validate': `$commandId.matches(${COMMAND_ID_RE}) && newData.hasChildren(['commandId', 'deviceId', 'sender', 'source', 'action', 'createdAt', 'ttlMs', 'priority']) && (newData.child('action').val() !== 'TEST_BUZZER' || (newData.child('params/pattern').isString() && newData.child('params/pattern').val().matches(/^(GAS|TEMP|EMERGENCY|STOP)$/)))`,
             commandId: v('newData.isString() && newData.val() === $commandId'),
             deviceId: v('newData.isString() && newData.val() === $deviceId'),
             sender: v('newData.isString() && newData.val() === auth.uid'),

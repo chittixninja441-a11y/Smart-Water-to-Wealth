@@ -125,6 +125,17 @@ void publishSnapshotNow(uint32_t nowMs) {
   gReported.safetyLock = gSafety.logic().currentLock(gGasAlarm, gTempAlarm);
   gReported.powerBudgetVerified =
       (HW_POWER_BUDGET_VERIFIED != 0) && gSettings.allowSimultaneousMotors;
+  gReported.buzzerSilenced = gBuzzer.isSilenced(nowMs);
+  gReported.buzzerSilenceLeftS = gBuzzer.silenceLeftS(nowMs);
+  const BuzzerPattern activeTest = gBuzzer.testPattern(nowMs);
+  gReported.buzzerTestPattern =
+      activeTest == BuzzerPattern::GAS
+          ? BuzzerTestPattern::GAS
+          : (activeTest == BuzzerPattern::TEMP
+                 ? BuzzerTestPattern::TEMP
+                 : (activeTest == BuzzerPattern::EMERGENCY
+                        ? BuzzerTestPattern::EMERGENCY
+                        : BuzzerTestPattern::NONE));
   gReported.controlLease = gCmdProc.core().lease().state();
 
   snap.reported = gReported;
@@ -474,8 +485,27 @@ void loop() {
   } else if (gTempAlarm) bp = BuzzerPattern::TEMP;
   else if (gasFault || dhtFault) bp = BuzzerPattern::FAULT;
   const uint32_t bzNowMs = millis();
+  static bool prevBzSilenced = false;
+  static BuzzerPattern prevBzTest = BuzzerPattern::NONE;
   gBuzzer.setPattern(bp, bzNowMs);
   gBuzzer.update(bzNowMs);
+  const bool curBzSilenced = gBuzzer.isSilenced(bzNowMs);
+  const BuzzerPattern curBzTest = gBuzzer.testPattern(bzNowMs);
+  if (curBzSilenced != prevBzSilenced || curBzTest != prevBzTest) {
+    prevBzSilenced = curBzSilenced;
+    prevBzTest = curBzTest;
+    gReported.buzzerSilenced = curBzSilenced;
+    gReported.buzzerSilenceLeftS = gBuzzer.silenceLeftS(bzNowMs);
+    gReported.buzzerTestPattern =
+        curBzTest == BuzzerPattern::GAS
+            ? BuzzerTestPattern::GAS
+            : (curBzTest == BuzzerPattern::TEMP
+                   ? BuzzerTestPattern::TEMP
+                   : (curBzTest == BuzzerPattern::EMERGENCY
+                          ? BuzzerTestPattern::EMERGENCY
+                          : BuzzerTestPattern::NONE));
+    gShared.markReportedDirty();
+  }
 
   // Network & Local LAN server
   gWifi.update(nowMs, gSettings.connectionMode, gConfig.wifi());

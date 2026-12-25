@@ -259,6 +259,8 @@ struct CommandEffects {
   bool displayChanged = false;
   bool silenceBuzzer = false;
   uint32_t silenceDurationS = 0;
+  bool testBuzzer = false;
+  BuzzerTestPattern testBuzzerPattern = BuzzerTestPattern::NONE;
   bool stateChanged = false;
 };
 

@@ -80,6 +80,7 @@ History slot = `"s" + zero-padded (seq % historySize)`, `historySize = 120`.
   "emergency": false,
   "safetyLock": "NONE|EMERGENCY|GAS|TEMP|SAFE_MODE",
   "powerBudgetVerified": false,
+  "buzzer": { "silenced": false, "silenceLeftS": 0, "testPattern": "NONE" },
   "controlLease": { "source": "cloud|local|none", "holder": "<uid or pairId>", "untilMs": 0 }
 }
 ```
@@ -122,7 +123,8 @@ Command ID format: `c<epochMs>-<8 lowercase hex>` (regex `^c[0-9]{10,14}-[0-9a-f
 | `EMERGENCY_RESET` | `confirm` must equal `"RESET-EMERGENCY"` | only admin/operator; never restarts outputs; refused while gas/temp alarm still active |
 | `SET_SETTINGS` | any subset of settings keys (§2.8) | validated + clamped, persisted to NVS |
 | `SET_DISPLAY` | `mode`, `text`, `durationS` (§2.9) | |
-| `SILENCE_BUZZER` | `durationS` 10..300 | silences audible alarm only; alarm state/shutdown remain |
+| `SILENCE_BUZZER` | `durationS` 0 or 10..300 | silences audible alarm only (0 = unmute); alarm state/shutdown remain |
+| `TEST_BUZZER` | `pattern`: `GAS` \| `TEMP` \| `EMERGENCY` \| `STOP` | admin/operator only; previews existing buzzer pattern for 5 s (`STOP` cancels). Sounds even when muted without changing mute timer; never changes motors, relays, thresholds, alarm state, or emergency latch. Real alarms override and reject tests. |
 | `PING` | – | returns `OK` (connectivity test) |
 
 ### 2.7 `acknowledgements/{commandId}`

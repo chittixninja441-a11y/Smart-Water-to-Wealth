@@ -79,6 +79,7 @@ class ProtocolActions {
   static const String setSettings = 'SET_SETTINGS';
   static const String setDisplay = 'SET_DISPLAY';
   static const String silenceBuzzer = 'SILENCE_BUZZER';
+  static const String testBuzzer = 'TEST_BUZZER';
   static const String ping = 'PING';
 }
 

@@ -118,6 +118,16 @@ bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
         out.displayDriver = d;
       }
     }
+    if (!params["pattern"].isNull() && params["pattern"].is<const char*>()) {
+      BuzzerTestPattern tp;
+      bool isStop = false;
+      if (parseBuzzerTestPattern(params["pattern"].as<const char*>(), tp,
+                                 isStop)) {
+        out.hasBuzzerTestPattern = true;
+        out.buzzerTestPattern = tp;
+        out.buzzerTestStop = isStop;
+      }
+    }
 
     if (out.action == CommandAction::SET_SETTINGS) {
       SettingsPatch& p = out.settingsPatch;
@@ -336,6 +346,30 @@ void CommandProcessor::applyEffects(
     } else {
       buzzer.silence(fx.silenceDurationS, nowMonoMs);
     }
+    reported.buzzerSilenced = buzzer.isSilenced(nowMonoMs);
+    reported.buzzerSilenceLeftS = buzzer.silenceLeftS(nowMonoMs);
+    shared.markReportedDirty();
+  }
+  if (fx.testBuzzer) {
+    if (fx.testBuzzerPattern == BuzzerTestPattern::NONE) {
+      buzzer.stopTest(nowMonoMs);
+    } else {
+      BuzzerPattern bp = BuzzerPattern::NONE;
+      if (fx.testBuzzerPattern == BuzzerTestPattern::GAS) bp = BuzzerPattern::GAS;
+      else if (fx.testBuzzerPattern == BuzzerTestPattern::TEMP) bp = BuzzerPattern::TEMP;
+      else if (fx.testBuzzerPattern == BuzzerTestPattern::EMERGENCY) bp = BuzzerPattern::EMERGENCY;
+      buzzer.startTest(bp, 5000u, nowMonoMs);
+    }
+    const BuzzerPattern activeTest = buzzer.testPattern(nowMonoMs);
+    reported.buzzerTestPattern =
+        activeTest == BuzzerPattern::GAS
+            ? BuzzerTestPattern::GAS
+            : (activeTest == BuzzerPattern::TEMP
+                   ? BuzzerTestPattern::TEMP
+                   : (activeTest == BuzzerPattern::EMERGENCY
+                          ? BuzzerTestPattern::EMERGENCY
+                          : BuzzerTestPattern::NONE));
+    shared.markReportedDirty();
   }
   if (fx.settingsChanged) {
     cfg.saveSettings(settings);

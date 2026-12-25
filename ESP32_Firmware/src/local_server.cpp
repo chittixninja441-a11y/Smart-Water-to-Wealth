@@ -85,6 +85,10 @@ void writeStatusPayload(const TelemetrySnapshot& s,
   rep["emergency"] = s.reported.emergency;
   rep["safetyLock"] = toString(s.reported.safetyLock);
   rep["powerBudgetVerified"] = s.reported.powerBudgetVerified;
+  JsonObject bz = rep["buzzer"].to<JsonObject>();
+  bz["silenced"] = s.reported.buzzerSilenced;
+  bz["silenceLeftS"] = s.reported.buzzerSilenceLeftS;
+  bz["testPattern"] = toString(s.reported.buzzerTestPattern);
   JsonObject lease = rep["controlLease"].to<JsonObject>();
   lease["source"] = toString(s.reported.controlLease.source);
   lease["holder"] = s.reported.controlLease.holder;

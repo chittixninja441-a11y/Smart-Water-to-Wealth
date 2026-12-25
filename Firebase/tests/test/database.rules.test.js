@@ -750,3 +750,102 @@ test('acknowledgements: operator/admin can delete individual acks only; viewer d
   await assertSucceeds(remove(ref(opDb, `${ackBase}/${VALID_CMD_ID}`)));
   await assertSucceeds(remove(ref(adminDb, `${ackBase}/${VALID_CMD_ID_2}`)));
 });
+
+// ================================================================
+// 9. TEST_BUZZER command & reportedState.buzzer validation
+// ================================================================
+test('TEST_BUZZER: admin/operator allowed with valid pattern; viewer/device/invalid pattern/p10 denied', async () => {
+  const opDb = ctxDb(UID_OP1);
+  const adminDb = ctxDb(UID_ADMIN);
+  const viewerDb = ctxDb(UID_VIEWER);
+  const devDb = ctxDb(UID_DEV_A);
+  const base = `/devices/${DEV_A}/commands`;
+
+  // Operator & admin allowed for GAS, TEMP, EMERGENCY, STOP
+  for (const [idx, pattern] of ['GAS', 'TEMP', 'EMERGENCY', 'STOP'].entries()) {
+    const id = `c176650000001${idx}-ab12cd34`;
+    const db = idx === 3 ? adminDb : opDb;
+    const sender = idx === 3 ? UID_ADMIN : UID_OP1;
+    const role = idx === 3 ? 'admin' : 'operator';
+    await assertSucceeds(set(
+      ref(db, `${base}/${id}`),
+      validCommand({
+        commandId: id,
+        sender,
+        senderRole: role,
+        action: 'TEST_BUZZER',
+        params: { pattern },
+        priority: 0,
+      })
+    ));
+  }
+
+  // Invalid pattern, missing pattern, priority 10 denied
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000020-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000020-ab12cd34',
+      action: 'TEST_BUZZER',
+      params: { pattern: 'SIREN' },
+    })
+  ));
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000021-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000021-ab12cd34',
+      action: 'TEST_BUZZER',
+      params: { durationS: 5 },
+    })
+  ));
+  await assertFails(set(
+    ref(opDb, `${base}/c1766500000022-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000022-ab12cd34',
+      action: 'TEST_BUZZER',
+      params: { pattern: 'GAS' },
+      priority: 10,
+    })
+  ));
+
+  // Viewer and device denied
+  await assertFails(set(
+    ref(viewerDb, `${base}/c1766500000023-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000023-ab12cd34',
+      sender: UID_VIEWER,
+      senderRole: 'viewer',
+      action: 'TEST_BUZZER',
+      params: { pattern: 'GAS' },
+    })
+  ));
+  await assertFails(set(
+    ref(devDb, `${base}/c1766500000024-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000024-ab12cd34',
+      sender: UID_DEV_A,
+      senderRole: 'operator',
+      action: 'TEST_BUZZER',
+      params: { pattern: 'GAS' },
+    })
+  ));
+
+  // Device reportedState.buzzer bounds
+  await assertSucceeds(set(
+    ref(devDb, `/devices/${DEV_A}/reportedState`),
+    validReportedState({
+      buzzer: { silenced: true, silenceLeftS: 24, testPattern: 'GAS' },
+    })
+  ));
+  await assertFails(set(
+    ref(devDb, `/devices/${DEV_A}/reportedState`),
+    validReportedState({
+      buzzer: { silenced: true, silenceLeftS: 301, testPattern: 'NONE' },
+    })
+  ));
+  await assertFails(set(
+    ref(devDb, `/devices/${DEV_A}/reportedState`),
+    validReportedState({
+      buzzer: { silenced: false, silenceLeftS: 0, testPattern: 'FAULT' },
+    })
+  ));
+});

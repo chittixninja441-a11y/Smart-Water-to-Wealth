@@ -18,16 +18,26 @@ class BuzzerManager {
   void setPattern(BuzzerPattern pattern, uint32_t nowMonoMs);
   void silence(uint32_t durationS, uint32_t nowMonoMs);
   void clearSilence();
+  // Starts a non-blocking bounded test preview (ignores mute without altering
+  // mute duration; real GAS/TEMP/EMERGENCY alarms immediately preempt it).
+  void startTest(BuzzerPattern pattern, uint32_t durationMs, uint32_t nowMonoMs);
+  void stopTest(uint32_t nowMonoMs);
   void update(uint32_t nowMonoMs);
 
   bool isSilenced(uint32_t nowMonoMs) const;
   uint32_t silenceLeftS(uint32_t nowMonoMs) const;
+  bool isTestActive(uint32_t nowMonoMs) const;
+  BuzzerPattern testPattern(uint32_t nowMonoMs) const;
   BuzzerPattern pattern() const { return pattern_; }
 
  private:
   void writePin(bool on);
+  static bool isRealAlarmPattern(BuzzerPattern p);
 
   BuzzerPattern pattern_ = BuzzerPattern::NONE;
+  BuzzerPattern testPattern_ = BuzzerPattern::NONE;
+  bool testActive_ = false;
+  uint32_t testUntilMs_ = 0;
   uint32_t patternStartMs_ = 0;
   uint8_t stepIndex_ = 0;
   bool outputOn_ = false;

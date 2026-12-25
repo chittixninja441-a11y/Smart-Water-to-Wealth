@@ -14,7 +14,13 @@ constexpr uint32_t kGasSteps[] = {100u, 100u};
 constexpr uint32_t kTempSteps[] = {600u, 400u, 600u, 400u};  // double pulse / 2 s
 constexpr uint32_t kEmergencySteps[] = {120u, 120u, 120u, 120u, 120u, 2400u};  // triple / 3 s
 constexpr uint32_t kFaultSteps[] = {80u, 7920u};  // single 80 ms chirp / 8 s
+constexpr uint32_t kMaxTestDurationMs = 5000u;
 }  // namespace
+
+bool BuzzerManager::isRealAlarmPattern(BuzzerPattern p) {
+  return p == BuzzerPattern::GAS || p == BuzzerPattern::TEMP ||
+         p == BuzzerPattern::EMERGENCY;
+}
 
 void BuzzerManager::writePin(bool on) {
   outputOn_ = on;
@@ -26,6 +32,9 @@ void BuzzerManager::begin() {
   pinMode(Pins::BUZZER, OUTPUT);
   writePin(false);
   pattern_ = BuzzerPattern::NONE;
+  testPattern_ = BuzzerPattern::NONE;
+  testActive_ = false;
+  testUntilMs_ = 0;
   startupActive_ = false;
   silenced_ = false;
   stepIndex_ = 0;
@@ -38,8 +47,22 @@ void BuzzerManager::playStartup(uint32_t nowMonoMs) {
 }
 
 void BuzzerManager::setPattern(BuzzerPattern p, uint32_t nowMonoMs) {
+  // Real alarms always preempt an active buzzer test immediately.
+  if (isRealAlarmPattern(p) && testActive_) {
+    testActive_ = false;
+    testPattern_ = BuzzerPattern::NONE;
+    pattern_ = p;
+    stepIndex_ = 0;
+    patternStartMs_ = nowMonoMs;
+    if (!startupActive_) {
+      writePin(!isSilenced(nowMonoMs));
+    }
+    return;
+  }
+
   if (p == pattern_) return;
   pattern_ = p;
+  if (testActive_) return;  // Keep active test running uninterrupted.
   stepIndex_ = 0;
   patternStartMs_ = nowMonoMs;
   if (!startupActive_) {
@@ -56,7 +79,7 @@ void BuzzerManager::silence(uint32_t durationS, uint32_t nowMonoMs) {
   if (durationS > 300u) durationS = 300u;
   silenced_ = true;
   silenceUntilMs_ = nowMonoMs + durationS * 1000u;
-  if (!startupActive_) {
+  if (!startupActive_ && !testActive_) {
     writePin(false);
   }
 }
@@ -64,6 +87,40 @@ void BuzzerManager::silence(uint32_t durationS, uint32_t nowMonoMs) {
 void BuzzerManager::clearSilence() {
   silenced_ = false;
   silenceUntilMs_ = 0;
+}
+
+void BuzzerManager::startTest(BuzzerPattern pattern, uint32_t durationMs,
+                              uint32_t nowMonoMs) {
+  if (!isRealAlarmPattern(pattern)) {
+    stopTest(nowMonoMs);
+    return;
+  }
+  if (isRealAlarmPattern(pattern_)) {
+    return;  // Refuse preview while real alarm is active.
+  }
+  if (durationMs == 0 || durationMs > kMaxTestDurationMs) {
+    durationMs = kMaxTestDurationMs;
+  }
+  testActive_ = true;
+  testPattern_ = pattern;
+  testUntilMs_ = nowMonoMs + durationMs;
+  stepIndex_ = 0;
+  patternStartMs_ = nowMonoMs;
+  // Sounds even while muted; silenced_ and silenceUntilMs_ remain unchanged.
+  if (!startupActive_) {
+    writePin(true);
+  }
+}
+
+void BuzzerManager::stopTest(uint32_t nowMonoMs) {
+  if (!testActive_) return;
+  testActive_ = false;
+  testPattern_ = BuzzerPattern::NONE;
+  stepIndex_ = 0;
+  patternStartMs_ = nowMonoMs;
+  if (!startupActive_) {
+    writePin(pattern_ != BuzzerPattern::NONE && !isSilenced(nowMonoMs));
+  }
 }
 
 bool BuzzerManager::isSilenced(uint32_t nowMonoMs) const {
@@ -77,9 +134,27 @@ uint32_t BuzzerManager::silenceLeftS(uint32_t nowMonoMs) const {
   return (remMs + 999u) / 1000u;
 }
 
+bool BuzzerManager::isTestActive(uint32_t nowMonoMs) const {
+  if (!testActive_) return false;
+  return static_cast<int32_t>(nowMonoMs - testUntilMs_) < 0;
+}
+
+BuzzerPattern BuzzerManager::testPattern(uint32_t nowMonoMs) const {
+  return isTestActive(nowMonoMs) ? testPattern_ : BuzzerPattern::NONE;
+}
+
 void BuzzerManager::update(uint32_t nowMonoMs) {
   if (silenced_ && static_cast<int32_t>(nowMonoMs - silenceUntilMs_) >= 0) {
     silenced_ = false;
+  }
+  if (testActive_ && static_cast<int32_t>(nowMonoMs - testUntilMs_) >= 0) {
+    testActive_ = false;
+    testPattern_ = BuzzerPattern::NONE;
+    stepIndex_ = 0;
+    patternStartMs_ = nowMonoMs;
+    if (!startupActive_) {
+      writePin(pattern_ != BuzzerPattern::NONE && !silenced_);
+    }
   }
 
   if (startupActive_) {
@@ -88,19 +163,22 @@ void BuzzerManager::update(uint32_t nowMonoMs) {
       startupActive_ = false;
       patternStartMs_ = nowMonoMs;
       stepIndex_ = 0;
-      writePin(pattern_ != BuzzerPattern::NONE && !silenced_);
+      const bool shouldSound =
+          testActive_ || (pattern_ != BuzzerPattern::NONE && !silenced_);
+      writePin(shouldSound);
     }
     return;
   }
 
-  if (pattern_ == BuzzerPattern::NONE || silenced_) {
+  const BuzzerPattern activePattern = testActive_ ? testPattern_ : pattern_;
+  if (activePattern == BuzzerPattern::NONE || (!testActive_ && silenced_)) {
     if (outputOn_) writePin(false);
     return;
   }
 
   const uint32_t* steps = nullptr;
   uint8_t stepCount = 0;
-  switch (pattern_) {
+  switch (activePattern) {
     case BuzzerPattern::GAS:
       steps = kGasSteps;
       stepCount = sizeof(kGasSteps) / sizeof(kGasSteps[0]);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +21,47 @@ class ControlsScreen extends ConsumerStatefulWidget {
 
 class _ControlsScreenState extends ConsumerState<ControlsScreen> {
   final Map<int, double> _draftSpeeds = {};
+  bool _lastDeviceSilenced = false;
+  int _lastDeviceSilenceS = 0;
+  DateTime? _silenceSyncedAt;
+  Timer? _muteCountdownTimer;
+
+  @override
+  void dispose() {
+    _muteCountdownTimer?.cancel();
+    super.dispose();
+  }
+
+  int _syncAndComputeSilenceLeftS(bool silenced, int deviceLeftS) {
+    if (silenced != _lastDeviceSilenced || deviceLeftS != _lastDeviceSilenceS) {
+      _lastDeviceSilenced = silenced;
+      _lastDeviceSilenceS = deviceLeftS;
+      _silenceSyncedAt = silenced ? DateTime.now() : null;
+    }
+    if (!silenced || deviceLeftS <= 0) {
+      _muteCountdownTimer?.cancel();
+      _muteCountdownTimer = null;
+      return 0;
+    }
+    final elapsedS = _silenceSyncedAt == null
+        ? 0
+        : DateTime.now().difference(_silenceSyncedAt!).inSeconds;
+    final rem = (deviceLeftS - elapsedS).clamp(0, 300);
+    if (rem > 0) {
+      _muteCountdownTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) {
+          _muteCountdownTimer?.cancel();
+          _muteCountdownTimer = null;
+          return;
+        }
+        setState(() {});
+      });
+    } else {
+      _muteCountdownTimer?.cancel();
+      _muteCountdownTimer = null;
+    }
+    return rem;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +85,15 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
     final buzzerBusy =
         inFlight.contains(ProtocolActions.silenceBuzzer) ||
         snap.isActionPending(ProtocolActions.silenceBuzzer);
+    final buzzerTestBusy =
+        inFlight.contains(ProtocolActions.testBuzzer) ||
+        snap.isActionPending(ProtocolActions.testBuzzer);
+    final buzzer = snap.reportedState.buzzer;
+    final silenceLeftS = _syncAndComputeSilenceLeftS(
+      buzzer.silenced,
+      buzzer.silenceLeftS,
+    );
+    final isMuted = buzzer.silenced && silenceLeftS > 0;
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -192,34 +244,45 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
         ),
         const SizedBox(height: 12),
 
-        // Buzzer Control Card
+        // Buzzer Control & Test Card
         SectionCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SectionHeader(
-                title: 'Buzzer Alarm Control',
-                subtitle: 'Auto alarms remain armed locally; mute temporarily or re-enable audible buzzer.',
+                title: 'Buzzer Control & Test',
+                subtitle: 'Mute alarm sound temporarily or preview alarm sound patterns (5s max).',
                 icon: Icons.volume_up_rounded,
                 accent: AppColors.warning,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              // ---- Mute section ----
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    'Mute Alarms',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                  ),
+                  StatusPill(
+                    label: isMuted
+                        ? 'Muted: ${silenceLeftS}s left'
+                        : 'Sound Armed',
+                    color: isMuted ? AppColors.warning : AppColors.running,
+                    icon: isMuted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    compact: true,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  FilledButton.tonalIcon(
-                    onPressed: (canControl && !buzzerBusy)
-                        ? () => dispatchCommandWithFeedback(
-                            context,
-                            ref,
-                            action: ProtocolActions.silenceBuzzer,
-                            params: const {'durationS': 0},
-                          )
-                        : null,
-                    icon: const Icon(Icons.volume_up_rounded),
-                    label: Text(buzzerBusy ? 'Sending...' : 'Buzzer ON (Unmute)'),
-                  ),
                   OutlinedButton.icon(
                     onPressed: (canControl && !buzzerBusy)
                         ? () => dispatchCommandWithFeedback(
@@ -229,8 +292,8 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                             params: const {'durationS': 30},
                           )
                         : null,
-                    icon: const Icon(Icons.volume_off_rounded),
-                    label: const Text('Mute 30s'),
+                    icon: const Icon(Icons.volume_off_rounded, size: 17),
+                    label: const Text('30s'),
                   ),
                   OutlinedButton.icon(
                     onPressed: (canControl && !buzzerBusy)
@@ -241,8 +304,8 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                             params: const {'durationS': 120},
                           )
                         : null,
-                    icon: const Icon(Icons.volume_off_rounded),
-                    label: const Text('Mute 2m'),
+                    icon: const Icon(Icons.volume_off_rounded, size: 17),
+                    label: const Text('2m'),
                   ),
                   OutlinedButton.icon(
                     onPressed: (canControl && !buzzerBusy)
@@ -253,16 +316,136 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                             params: const {'durationS': 300},
                           )
                         : null,
-                    icon: const Icon(Icons.notifications_off_outlined),
-                    label: const Text('Buzzer OFF (5m)'),
+                    icon: const Icon(Icons.notifications_off_outlined, size: 17),
+                    label: const Text('5m'),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const Key('buzzer_unmute_button'),
+                    onPressed: (canControl && !buzzerBusy && isMuted)
+                        ? () => dispatchCommandWithFeedback(
+                            context,
+                            ref,
+                            action: ProtocolActions.silenceBuzzer,
+                            params: const {'durationS': 0},
+                          )
+                        : null,
+                    icon: buzzerBusy
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.volume_up_rounded, size: 17),
+                    label: Text(buzzerBusy ? 'Sending...' : 'Unmute'),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               Text(
-                'Note: Triggering E-STOP automatically unmutes the buzzer for safety.',
+                'Triggering E-STOP automatically unmutes the buzzer.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+              const Divider(height: 24),
+              // ---- Test Buzzer section ----
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    'Test Buzzer (5s preview)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                  ),
+                  if (buzzer.isTesting)
+                    StatusPill(
+                      label: 'Testing: ${buzzer.testPattern}',
+                      color: AppColors.cyan,
+                      icon: Icons.graphic_eq_rounded,
+                      compact: true,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Sounds even when muted without changing mute time. Never moves motors, relays, or alarms.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: const Key('buzzer_test_gas_button'),
+                    onPressed: (canControl && !locked && !buzzerTestBusy)
+                        ? () => dispatchCommandWithFeedback(
+                            context,
+                            ref,
+                            action: ProtocolActions.testBuzzer,
+                            params: const {'pattern': 'GAS'},
+                          )
+                        : null,
+                    icon: const Icon(Icons.air_rounded, size: 17),
+                    label: const Text('Test Gas'),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const Key('buzzer_test_temp_button'),
+                    onPressed: (canControl && !locked && !buzzerTestBusy)
+                        ? () => dispatchCommandWithFeedback(
+                            context,
+                            ref,
+                            action: ProtocolActions.testBuzzer,
+                            params: const {'pattern': 'TEMP'},
+                          )
+                        : null,
+                    icon: const Icon(Icons.thermostat_rounded, size: 17),
+                    label: const Text('Test Temperature'),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const Key('buzzer_test_emergency_button'),
+                    onPressed: (canControl && !locked && !buzzerTestBusy)
+                        ? () => dispatchCommandWithFeedback(
+                            context,
+                            ref,
+                            action: ProtocolActions.testBuzzer,
+                            params: const {'pattern': 'EMERGENCY'},
+                          )
+                        : null,
+                    icon: const Icon(Icons.emergency_rounded, size: 17),
+                    label: const Text('Test Emergency'),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('buzzer_test_stop_button'),
+                    onPressed: (canControl && !buzzerTestBusy)
+                        ? () => dispatchCommandWithFeedback(
+                            context,
+                            ref,
+                            action: ProtocolActions.testBuzzer,
+                            params: const {'pattern': 'STOP'},
+                          )
+                        : null,
+                    icon: buzzerTestBusy
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.stop_rounded, size: 17),
+                    label: Text(buzzerTestBusy ? 'Sending...' : 'Stop Test'),
+                  ),
+                ],
+              ),
+              if (locked) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'Tests are disabled while a real alarm is active. Real alarms always override tests.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.emergency,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
         ),

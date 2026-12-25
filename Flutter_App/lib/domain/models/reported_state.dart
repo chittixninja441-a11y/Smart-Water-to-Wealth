@@ -66,6 +66,31 @@ class ControlLease {
   }
 }
 
+class BuzzerState {
+  final bool silenced;
+  final int silenceLeftS;
+  final String testPattern; // NONE | GAS | TEMP | EMERGENCY
+
+  const BuzzerState({
+    this.silenced = false,
+    this.silenceLeftS = 0,
+    this.testPattern = 'NONE',
+  });
+
+  bool get isTesting => testPattern != 'NONE' && testPattern.isNotEmpty;
+
+  factory BuzzerState.fromJson(Map<String, dynamic> json) {
+    final pat = (json['testPattern'] ?? 'NONE').toString().toUpperCase();
+    return BuzzerState(
+      silenced: asBool(json['silenced'], false),
+      silenceLeftS: asInt(json['silenceLeftS'], 0).clamp(0, 300),
+      testPattern: (pat == 'GAS' || pat == 'TEMP' || pat == 'EMERGENCY')
+          ? pat
+          : 'NONE',
+    );
+  }
+}
+
 class ReportedState {
   final int revision;
   final int ts;
@@ -77,6 +102,7 @@ class ReportedState {
   final bool emergency;
   final String safetyLock; // NONE | EMERGENCY | GAS | TEMP | SAFE_MODE
   final bool powerBudgetVerified;
+  final BuzzerState buzzer;
   final ControlLease controlLease;
 
   const ReportedState({
@@ -90,6 +116,7 @@ class ReportedState {
     this.emergency = false,
     this.safetyLock = 'NONE',
     this.powerBudgetVerified = false,
+    this.buzzer = const BuzzerState(),
     this.controlLease = const ControlLease(),
   });
 
@@ -141,6 +168,7 @@ class ReportedState {
       emergency: asBool(json['emergency'], false),
       safetyLock: (json['safetyLock'] ?? 'NONE').toString().toUpperCase(),
       powerBudgetVerified: asBool(json['powerBudgetVerified'], false),
+      buzzer: BuzzerState.fromJson(asStringMap(json['buzzer'])),
       controlLease: ControlLease.fromJson(asStringMap(json['controlLease'])),
     );
   }

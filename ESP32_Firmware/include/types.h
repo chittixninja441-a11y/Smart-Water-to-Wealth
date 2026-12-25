@@ -108,6 +108,14 @@ enum class CommandAction : uint8_t {
   SET_DISPLAY = 8,
   SILENCE_BUZZER = 9,
   PING = 10,
+  TEST_BUZZER = 11,
+};
+
+enum class BuzzerTestPattern : uint8_t {
+  NONE = 0,
+  GAS = 1,
+  TEMP = 2,
+  EMERGENCY = 3,
 };
 
 enum class CommandStatus : uint8_t {
@@ -259,6 +267,9 @@ struct ReportedState {
   bool emergency = false;
   SafetyLock safetyLock = SafetyLock::NONE;
   bool powerBudgetVerified = false;
+  bool buzzerSilenced = false;
+  uint32_t buzzerSilenceLeftS = 0;
+  BuzzerTestPattern buzzerTestPattern = BuzzerTestPattern::NONE;
   ControlLeaseState controlLease;
 };
 
@@ -329,6 +340,9 @@ struct CommandInput {
   OledDriver displayDriver = OledDriver::SH1106;
   bool hasDurationS = false;
   int32_t durationS = 0;
+  bool hasBuzzerTestPattern = false;
+  bool buzzerTestStop = false;
+  BuzzerTestPattern buzzerTestPattern = BuzzerTestPattern::NONE;
 };
 
 struct CommandAck {
@@ -505,9 +519,20 @@ inline const char* toString(CommandAction a) {
     case CommandAction::SET_DISPLAY: return "SET_DISPLAY";
     case CommandAction::SILENCE_BUZZER: return "SILENCE_BUZZER";
     case CommandAction::PING: return "PING";
+    case CommandAction::TEST_BUZZER: return "TEST_BUZZER";
     case CommandAction::INVALID: return "INVALID";
   }
   return "INVALID";
+}
+
+inline const char* toString(BuzzerTestPattern p) {
+  switch (p) {
+    case BuzzerTestPattern::GAS: return "GAS";
+    case BuzzerTestPattern::TEMP: return "TEMP";
+    case BuzzerTestPattern::EMERGENCY: return "EMERGENCY";
+    case BuzzerTestPattern::NONE: return "NONE";
+  }
+  return "NONE";
 }
 
 inline const char* toString(CommandStatus s) {
@@ -561,7 +586,25 @@ inline CommandAction parseCommandAction(const char* s) {
   if (eq(s, "SET_DISPLAY")) return CommandAction::SET_DISPLAY;
   if (eq(s, "SILENCE_BUZZER")) return CommandAction::SILENCE_BUZZER;
   if (eq(s, "PING")) return CommandAction::PING;
+  if (eq(s, "TEST_BUZZER")) return CommandAction::TEST_BUZZER;
   return CommandAction::INVALID;
+}
+
+inline bool parseBuzzerTestPattern(const char* s, BuzzerTestPattern& out,
+                                   bool& outIsStop) {
+  outIsStop = false;
+  if (!s) return false;
+  auto eq = [](const char* a, const char* b) {
+    while (*a && *b) {
+      if (*a++ != *b++) return false;
+    }
+    return *a == *b;
+  };
+  if (eq(s, "GAS")) { out = BuzzerTestPattern::GAS; return true; }
+  if (eq(s, "TEMP")) { out = BuzzerTestPattern::TEMP; return true; }
+  if (eq(s, "EMERGENCY")) { out = BuzzerTestPattern::EMERGENCY; return true; }
+  if (eq(s, "STOP")) { out = BuzzerTestPattern::NONE; outIsStop = true; return true; }
+  return false;
 }
 
 inline bool parseConnectionMode(const char* s, ConnectionMode& out) {

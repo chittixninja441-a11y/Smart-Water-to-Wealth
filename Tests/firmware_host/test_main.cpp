@@ -784,6 +784,107 @@ void testPendingLiveEstopRejectedAfterReboot() {
   pass("pending_live_estops_rejected_after_reboot");
 }
 
+void testBuzzerTestCommandCore() {
+  CommandCore core;
+  HwCapabilities caps;
+  core.reset("w2w-esp32-01", caps);
+  ReportedState rep;
+  rep.stage1On = false;
+  rep.stage3On = true;
+  rep.stage1Speed = 65;
+  SystemSettings set;
+  DisplayState disp;
+  SafetyLogic safety;
+  safety.reset();
+  const uint64_t boot = 1766500000000ULL;
+
+  // Viewer rejected
+  auto viewerCmd = makeCmd("c1766500001000-00000010", "cloud", "uid-v",
+                           CommandAction::TEST_BUZZER, boot + 1000, 15000, 1000);
+  copyStr(viewerCmd.senderRole, sizeof(viewerCmd.senderRole), "viewer");
+  viewerCmd.hasBuzzerTestPattern = true;
+  viewerCmd.buzzerTestPattern = BuzzerTestPattern::GAS;
+  auto rv = core.process(viewerCmd, makeTime(true, boot, boot + 1000, 1000),
+                         rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rv.ack.error),
+                static_cast<int>(CommandError::UNAUTHORIZED), "viewer blocked");
+
+  // Missing pattern rejected
+  auto badCmd = makeCmd("c1766500001000-00000011", "cloud", "uid-op",
+                        CommandAction::TEST_BUZZER, boot + 1000, 15000, 1000);
+  auto rb = core.process(badCmd, makeTime(true, boot, boot + 1000, 1000),
+                         rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rb.ack.error),
+                static_cast<int>(CommandError::INVALID_PARAMS), "missing pattern");
+
+  // Operator GAS test succeeds without changing outputs, thresholds, or lease
+  auto gasCmd = makeCmd("c1766500001000-00000012", "cloud", "uid-op",
+                        CommandAction::TEST_BUZZER, boot + 1000, 15000, 1000);
+  gasCmd.hasBuzzerTestPattern = true;
+  gasCmd.buzzerTestPattern = BuzzerTestPattern::GAS;
+  auto rg = core.process(gasCmd, makeTime(true, boot, boot + 1000, 1000),
+                         rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rg.ack.status),
+                static_cast<int>(CommandStatus::EXECUTED), "gas test executed");
+  EXPECT_TRUE(rg.effects.testBuzzer &&
+                  rg.effects.testBuzzerPattern == BuzzerTestPattern::GAS,
+              "gas test effect set");
+  EXPECT_TRUE(!rep.stage1On && rep.stage3On && rep.stage1Speed == 65 &&
+                  !rep.emergency && !safety.isEmergencyLatched(),
+              "test never mutates outputs/emergency");
+  EXPECT_TRUE(!rg.effects.silenceBuzzer, "test does not alter mute state");
+
+  // Real gas/temp alarms reject tests
+  auto tGas = makeCmd("c1766500001000-00000013", "cloud", "uid-op",
+                      CommandAction::TEST_BUZZER, boot + 1100, 15000, 1100);
+  tGas.hasBuzzerTestPattern = true;
+  tGas.buzzerTestPattern = BuzzerTestPattern::TEMP;
+  auto rBlockedGas = core.process(tGas, makeTime(true, boot, boot + 1100, 1100),
+                                  rep, set, disp, safety, true, false);
+  EXPECT_EQ_INT(static_cast<int>(rBlockedGas.ack.error),
+                static_cast<int>(CommandError::SAFETY_LOCK_GAS),
+                "real gas alarm blocks test");
+
+  auto tTemp = makeCmd("c1766500001000-00000014", "cloud", "uid-op",
+                       CommandAction::TEST_BUZZER, boot + 1200, 15000, 1200);
+  tTemp.hasBuzzerTestPattern = true;
+  tTemp.buzzerTestPattern = BuzzerTestPattern::EMERGENCY;
+  auto rBlockedTemp = core.process(tTemp, makeTime(true, boot, boot + 1200, 1200),
+                                   rep, set, disp, safety, false, true);
+  EXPECT_EQ_INT(static_cast<int>(rBlockedTemp.ack.error),
+                static_cast<int>(CommandError::SAFETY_LOCK_TEMP),
+                "real temp alarm blocks test");
+
+  // STOP allowed even during real alarm
+  auto stopCmd = makeCmd("c1766500001000-00000015", "cloud", "uid-op",
+                         CommandAction::TEST_BUZZER, boot + 1300, 15000, 1300);
+  stopCmd.hasBuzzerTestPattern = true;
+  stopCmd.buzzerTestStop = true;
+  stopCmd.buzzerTestPattern = BuzzerTestPattern::NONE;
+  auto rStop = core.process(stopCmd, makeTime(true, boot, boot + 1300, 1300),
+                            rep, set, disp, safety, true, false);
+  EXPECT_EQ_INT(static_cast<int>(rStop.ack.status),
+                static_cast<int>(CommandStatus::EXECUTED),
+                "STOP allowed during real alarm");
+  EXPECT_TRUE(rStop.effects.testBuzzer &&
+                  rStop.effects.testBuzzerPattern == BuzzerTestPattern::NONE,
+              "STOP clears test pattern");
+
+  // Emergency latch rejects test
+  safety.latchEmergency(EmergencyCause::REMOTE, "estop", "uid-op", boot + 1400);
+  auto tEm = makeCmd("c1766500001000-00000016", "cloud", "uid-op",
+                     CommandAction::TEST_BUZZER, boot + 1500, 15000, 1500);
+  tEm.hasBuzzerTestPattern = true;
+  tEm.buzzerTestPattern = BuzzerTestPattern::EMERGENCY;
+  auto rBlockedEm = core.process(tEm, makeTime(true, boot, boot + 1500, 1500),
+                                 rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rBlockedEm.ack.error),
+                static_cast<int>(CommandError::EMERGENCY_LOCKED),
+                "emergency latch blocks test");
+
+  pass("buzzer_test_command_core");
+}
+
 }  // namespace
 
 int main() {
@@ -801,6 +902,7 @@ int main() {
   testHmacVectors();
   testCloudLinkPolicy();
   testPendingLiveEstopRejectedAfterReboot();
+  testBuzzerTestCommandCore();
 
   printf("\nHost tests summary: %d passed, %d failed\n", gPassed, gFailed);
   return gFailed == 0 ? 0 : 1;

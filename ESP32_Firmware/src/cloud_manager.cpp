@@ -100,6 +100,10 @@ void writeReportedJson(const ReportedState& r, JsonObject obj) {
   obj["emergency"] = r.emergency;
   obj["safetyLock"] = toString(r.safetyLock);
   obj["powerBudgetVerified"] = r.powerBudgetVerified;
+  JsonObject bz = obj["buzzer"].to<JsonObject>();
+  bz["silenced"] = r.buzzerSilenced;
+  bz["silenceLeftS"] = r.buzzerSilenceLeftS;
+  bz["testPattern"] = toString(r.buzzerTestPattern);
   JsonObject lease = obj["controlLease"].to<JsonObject>();
   lease["source"] = toString(r.controlLease.source);
   lease["holder"] = r.controlLease.holder;

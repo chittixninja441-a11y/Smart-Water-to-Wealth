@@ -905,6 +905,52 @@ CommandExecResult CommandCore::process(const CommandInput& cmd,
     return out;
   }
 
+  if (cmd.action == CommandAction::TEST_BUZZER) {
+    if (!cmd.hasBuzzerTestPattern) {
+      return reject(CommandStatus::REJECTED, CommandError::INVALID_PARAMS,
+                    "pattern must be GAS, TEMP, EMERGENCY, or STOP");
+    }
+    const bool authorized = cmd.fromLocal || strEq(cmd.senderRole, "admin") ||
+                            strEq(cmd.senderRole, "operator");
+    if (!authorized) {
+      return reject(CommandStatus::REJECTED, CommandError::UNAUTHORIZED,
+                    "admin or operator role required for buzzer test");
+    }
+    if (cmd.buzzerTestStop) {
+      fx.testBuzzer = true;
+      fx.testBuzzerPattern = BuzzerTestPattern::NONE;
+      reported.buzzerTestPattern = BuzzerTestPattern::NONE;
+      ack.status = CommandStatus::EXECUTED;
+      ack.error = CommandError::NONE;
+      copyStr(ack.result, sizeof(ack.result), "buzzer test stopped");
+      return out;
+    }
+    if (safety.isSafeMode()) {
+      return reject(CommandStatus::REJECTED, CommandError::SAFE_MODE,
+                    "buzzer test blocked: SAFE_MODE active");
+    }
+    if (gasAlarmActive) {
+      return reject(CommandStatus::REJECTED, CommandError::SAFETY_LOCK_GAS,
+                    "buzzer test blocked: real gas alarm active");
+    }
+    if (tempAlarmActive) {
+      return reject(CommandStatus::REJECTED, CommandError::SAFETY_LOCK_TEMP,
+                    "buzzer test blocked: real temperature alarm active");
+    }
+    if (safety.isEmergencyLatched()) {
+      return reject(CommandStatus::REJECTED, CommandError::EMERGENCY_LOCKED,
+                    "buzzer test blocked: emergency stop latched");
+    }
+    fx.testBuzzer = true;
+    fx.testBuzzerPattern = cmd.buzzerTestPattern;
+    reported.buzzerTestPattern = cmd.buzzerTestPattern;
+    ack.status = CommandStatus::EXECUTED;
+    ack.error = CommandError::NONE;
+    snprintf(ack.result, sizeof(ack.result), "buzzer test %s (5s)",
+             toString(cmd.buzzerTestPattern));
+    return out;
+  }
+
   if (cmd.action == CommandAction::EMERGENCY_RESET) {
     CommandError err = safety.resetEmergency(
         cmd.confirm, gasAlarmActive, tempAlarmActive, cmd.sender,
