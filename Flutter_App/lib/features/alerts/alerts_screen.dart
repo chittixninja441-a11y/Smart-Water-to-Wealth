@@ -59,15 +59,32 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
               spacing: 8,
               children: [
                 if (role.canControl && snap.isLive)
-                  OutlinedButton.icon(
-                    onPressed: () => dispatchCommandWithFeedback(
-                      context,
-                      ref,
-                      action: ProtocolActions.silenceBuzzer,
-                      params: const {'durationS': 60},
-                    ),
-                    icon: const Icon(Icons.volume_off_rounded, size: 16),
-                    label: const Text('Silence 60s'),
+                  Builder(
+                    builder: (ctx) {
+                      final busy = ref
+                          .watch(inFlightCommandsProvider)
+                          .contains(ProtocolActions.silenceBuzzer);
+                      return OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => dispatchCommandWithFeedback(
+                                context,
+                                ref,
+                                action: ProtocolActions.silenceBuzzer,
+                                params: const {'durationS': 60},
+                              ),
+                        icon: busy
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.volume_off_rounded, size: 16),
+                        label: Text(busy ? 'Sending...' : 'Silence 60s'),
+                      );
+                    },
                   ),
                 TextButton.icon(
                   onPressed: repo.clearAcknowledgedAppAlerts,

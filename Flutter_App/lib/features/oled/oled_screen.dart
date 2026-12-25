@@ -63,7 +63,9 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     final role = ref.watch(authControllerProvider).effectiveRole;
     final display = snap.display;
     final ack = snap.latestAckForAction(ProtocolActions.setDisplay);
-    final pending = snap.isActionPending(ProtocolActions.setDisplay);
+    final pending =
+        snap.isActionPending(ProtocolActions.setDisplay) ||
+        ref.watch(inFlightCommandsProvider).contains(ProtocolActions.setDisplay);
 
     if (!_initialized && display.revision > 0) {
       _initialized = true;
@@ -216,7 +218,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: canSend ? _sendDisplay : null,
+                      onPressed: (canSend && !pending) ? _sendDisplay : null,
                       icon: pending
                           ? const SizedBox(
                               width: 16,
@@ -224,7 +226,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.send_rounded),
-                      label: const Text('Send SET_DISPLAY'),
+                      label: Text(pending ? 'Sending...' : 'Send SET_DISPLAY'),
                     ),
                   ),
                   if (ack != null) ...[

@@ -24,10 +24,21 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
   Widget build(BuildContext context) {
     final snap =
         ref.watch(deviceSnapshotProvider).value ?? const DeviceSnapshot();
+    final inFlight = ref.watch(inFlightCommandsProvider);
     final role = ref.watch(authControllerProvider).effectiveRole;
     final canControl = role.canControl && snap.isLive;
     final locked = snap.isEmergencyLatched || snap.reportedState.hasSafetyLock;
     final powerVerified = snap.reportedState.powerBudgetVerified;
+    final allOnBusy =
+        inFlight.contains(ProtocolActions.allOn) ||
+        snap.isActionPending(ProtocolActions.allOn);
+    final allOffBusy =
+        inFlight.contains(ProtocolActions.allOff) ||
+        snap.isActionPending(ProtocolActions.allOff);
+    final estopBusy = inFlight.contains(ProtocolActions.emergencyStop);
+    final buzzerBusy =
+        inFlight.contains(ProtocolActions.silenceBuzzer) ||
+        snap.isActionPending(ProtocolActions.silenceBuzzer);
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -110,35 +121,55 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                 runSpacing: 10,
                 children: [
                   FilledButton.icon(
-                    onPressed: (canControl && !locked)
+                    onPressed: (canControl && !locked && !allOnBusy)
                         ? () => dispatchCommandWithFeedback(
                             context,
                             ref,
                             action: ProtocolActions.allOn,
                           )
                         : null,
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: const Text('All ON'),
+                    icon: allOnBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.play_arrow_rounded),
+                    label: Text(allOnBusy ? 'Sending...' : 'All ON'),
                   ),
                   FilledButton.tonalIcon(
-                    onPressed: canControl
+                    onPressed: (canControl && !allOffBusy)
                         ? () => dispatchCommandWithFeedback(
                             context,
                             ref,
                             action: ProtocolActions.allOff,
                           )
                         : null,
-                    icon: const Icon(Icons.power_settings_new_rounded),
-                    label: const Text('All OFF'),
+                    icon: allOffBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.power_settings_new_rounded),
+                    label: Text(allOffBusy ? 'Sending...' : 'All OFF'),
                   ),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.emergency,
                       side: const BorderSide(color: AppColors.emergency),
                     ),
-                    onPressed: () => triggerEmergencyStopFlow(context, ref),
-                    icon: const Icon(Icons.emergency_rounded),
-                    label: const Text('E-STOP'),
+                    onPressed: estopBusy
+                        ? null
+                        : () => triggerEmergencyStopFlow(context, ref),
+                    icon: estopBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.emergency_rounded),
+                    label: Text(estopBusy ? 'Sending...' : 'E-STOP'),
                   ),
                 ],
               ),
@@ -175,7 +206,7 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                 runSpacing: 8,
                 children: [
                   FilledButton.tonalIcon(
-                    onPressed: canControl
+                    onPressed: (canControl && !buzzerBusy)
                         ? () => dispatchCommandWithFeedback(
                             context,
                             ref,
@@ -184,10 +215,10 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                           )
                         : null,
                     icon: const Icon(Icons.volume_up_rounded),
-                    label: const Text('Buzzer ON (Unmute)'),
+                    label: Text(buzzerBusy ? 'Sending...' : 'Buzzer ON (Unmute)'),
                   ),
                   OutlinedButton.icon(
-                    onPressed: canControl
+                    onPressed: (canControl && !buzzerBusy)
                         ? () => dispatchCommandWithFeedback(
                             context,
                             ref,
@@ -199,7 +230,7 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                     label: const Text('Mute 30s'),
                   ),
                   OutlinedButton.icon(
-                    onPressed: canControl
+                    onPressed: (canControl && !buzzerBusy)
                         ? () => dispatchCommandWithFeedback(
                             context,
                             ref,
@@ -211,7 +242,7 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                     label: const Text('Mute 2m'),
                   ),
                   OutlinedButton.icon(
-                    onPressed: canControl
+                    onPressed: (canControl && !buzzerBusy)
                         ? () => dispatchCommandWithFeedback(
                             context,
                             ref,
@@ -241,7 +272,11 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
           final reportedSpeed = snap.reportedState.stageSpeed(n);
           final rampPct = snap.reportedState.stageRampPct(n);
           final desired = snap.desiredState.forStage(n);
-          final pending = snap.isStagePending(n);
+          final pending =
+              snap.isStagePending(n) ||
+              inFlight.contains('${ProtocolActions.stageSet}:$n') ||
+              inFlight.contains('${ProtocolActions.setSpeed}:$n');
+          final speedBusy = inFlight.contains('${ProtocolActions.setSpeed}:$n');
           final ack = snap.latestAckForStage(n);
           final sliderValue = (_draftSpeeds[n] ?? reportedSpeed.toDouble())
               .clamp(0.0, 100.0);
@@ -320,16 +355,26 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                       ),
                       if (pending) ...[
                         const SizedBox(
-                          width: 18,
-                          height: 18,
+                          width: 16,
+                          height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 4),
+                        const Text(
+                          'Sending...',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.cyan,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                       ],
                       if (stage.switchable)
                         Switch(
                           value: reportedOn,
-                          onChanged: (!canControl || (locked && !reportedOn))
+                          onChanged:
+                              (!canControl || pending || (locked && !reportedOn))
                               ? null
                               : (val) => dispatchCommandWithFeedback(
                                   context,
@@ -403,10 +448,10 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                             max: 100,
                             divisions: 20,
                             label: '${sliderValue.round()}%',
-                            onChanged: canControl
+                            onChanged: (canControl && !speedBusy)
                                 ? (v) => setState(() => _draftSpeeds[n] = v)
                                 : null,
-                            onChangeEnd: canControl
+                            onChangeEnd: (canControl && !speedBusy)
                                 ? (v) async {
                                     setState(() => _draftSpeeds[n] = v);
                                     await dispatchCommandWithFeedback(

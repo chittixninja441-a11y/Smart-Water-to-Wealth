@@ -32,6 +32,7 @@ class CloudDeviceRepository implements DeviceRepository {
   final _controller = StreamController<DeviceSnapshot>.broadcast();
   final _liveness = LivenessEvaluator();
   final List<SseSubscription> _subs = [];
+  final Map<String, dynamic> _rawRoot = {};
   final Map<String, AlertItem> _deviceAlerts = {};
   final Map<String, AlertItem> _appAlerts = {};
   final Map<String, CommandAck> _acks = {};
@@ -160,46 +161,51 @@ class CloudDeviceRepository implements DeviceRepository {
 
     // Meta
     if (results[0] case Ok(:final value) when value is Map) {
+      applyRtdbSseEvent(
+        _rawRoot,
+        isPut: true,
+        path: '/meta',
+        data: value,
+      );
       _snapshot = _snapshot.copyWith(
-        meta: DeviceMeta.fromJson(asStringMap(value)),
+        meta: DeviceMeta.fromJson(_readChildMap(_rawRoot, 'meta')),
       );
     }
 
     // Telemetry history seed (sorted by seq, capped to 300)
     if (results[1] case Ok(:final value) when value is Map) {
-      final samples = <TelemetrySample>[];
-      for (final entry in value.values) {
-        if (entry is Map) {
-          final t = Telemetry.fromJson(asStringMap(entry));
-          samples.add(TelemetrySample.fromTelemetry(t));
-        }
-      }
-      samples.sort((a, b) => a.seq.compareTo(b.seq));
-      _history
-        ..clear()
-        ..addAll(
-          samples.length > AppConfig.maxHistoryPoints
-              ? samples.sublist(samples.length - AppConfig.maxHistoryPoints)
-              : samples,
-        );
+      applyRtdbSseEvent(
+        _rawRoot,
+        isPut: true,
+        path: '/telemetry/history',
+        data: value,
+      );
+      _rebuildHistoryFromRaw();
     }
 
     // Alert log seed
     if (results[2] case Ok(:final value) when value is Map) {
-      final logs = <AlertItem>[];
-      for (final entry in value.values) {
-        if (entry is Map) {
-          logs.add(AlertItem.fromJson(asStringMap(entry)));
-        }
-      }
-      logs.sort((a, b) => b.sinceMs.compareTo(a.sinceMs));
-      _snapshot = _snapshot.copyWith(alertLog: logs);
+      applyRtdbSseEvent(
+        _rawRoot,
+        isPut: true,
+        path: '/alerts/log',
+        data: value,
+      );
+      _rebuildAlertLogFromRaw();
     }
 
     // Desired state informational seed
     if (results[3] case Ok(:final value) when value is Map) {
+      applyRtdbSseEvent(
+        _rawRoot,
+        isPut: true,
+        path: '/desiredState',
+        data: value,
+      );
       _snapshot = _snapshot.copyWith(
-        desiredState: DesiredState.fromJson(asStringMap(value)),
+        desiredState: DesiredState.fromJson(
+          _readChildMap(_rawRoot, 'desiredState'),
+        ),
       );
     }
 
@@ -243,216 +249,157 @@ class CloudDeviceRepository implements DeviceRepository {
     final path = ev.path;
     if (path == null || path.isEmpty) return;
 
-    if (path == '/') {
-      if (ev.data is Map) {
-        final root = asStringMap(ev.data);
-        if (ev.isPut) {
-          _applyRootMap(root, clearMissing: true);
-        } else {
-          _applyRootMap(root, clearMissing: false);
+    final segments = _splitRtdbPath(path);
+    final affectedKeys = _affectedTopLevelKeys(segments, ev.data, ev.isPatch);
+    final replaceHistory =
+        ev.isPut &&
+        (segments.isEmpty ||
+            (segments.length == 1 && segments.first == 'telemetry') ||
+            (segments.length == 2 &&
+                segments[0] == 'telemetry' &&
+                segments[1] == 'history'));
+    final isLatestTelemetryEvent =
+        _pathTouchesLatestTelemetry(segments, ev.data, ev.isPatch);
+    final isHeartbeatEvent = affectedKeys.contains('heartbeat');
+
+    applyRtdbSseEvent(
+      _rawRoot,
+      isPut: ev.isPut,
+      path: path,
+      data: ev.data,
+    );
+
+    final rebuildAll = segments.isEmpty && ev.isPut;
+    if (rebuildAll || affectedKeys.contains('meta')) {
+      final metaMap = _readChildMap(_rawRoot, 'meta');
+      if (metaMap.isNotEmpty) {
+        _snapshot = _snapshot.copyWith(meta: DeviceMeta.fromJson(metaMap));
+      }
+    }
+    if (rebuildAll || affectedKeys.contains('telemetry')) {
+      if (replaceHistory) {
+        _rebuildHistoryFromRaw();
+      }
+      if (isLatestTelemetryEvent) {
+        final latestMap = _readNestedMap(_rawRoot, const ['telemetry', 'latest']);
+        if (latestMap.isNotEmpty) {
+          _recordTelemetry(Telemetry.fromJson(latestMap));
         }
-        _emit();
-      } else if (ev.isPut && ev.data == null) {
-        _deviceAlerts.clear();
-        _emit();
       }
-      return;
     }
-
-    if (path == '/meta' && ev.data is Map) {
-      _snapshot = _snapshot.copyWith(
-        meta: DeviceMeta.fromJson(asStringMap(ev.data)),
-      );
-      _emit();
-    } else if (path == '/telemetry' && ev.data is Map) {
-      _applyTelemetryMap(asStringMap(ev.data), replaceHistory: ev.isPut);
-      _emit();
-    } else if (path == '/telemetry/latest' && ev.data is Map) {
-      _recordTelemetry(Telemetry.fromJson(asStringMap(ev.data)));
-      _emit();
-    } else if (path == '/heartbeat' && ev.data is Map) {
-      _applyHeartbeatMap(asStringMap(ev.data));
-      _emit();
-    } else if (path == '/reportedState' && ev.data is Map) {
-      _snapshot = _snapshot.copyWith(
-        reportedState: ReportedState.fromJson(asStringMap(ev.data)),
-      );
-      _emit();
-    } else if (path == '/desiredState' && ev.data is Map) {
-      _snapshot = _snapshot.copyWith(
-        desiredState: DesiredState.fromJson(asStringMap(ev.data)),
-      );
-      _emit();
-    } else if (path == '/settings' && ev.data is Map) {
-      _snapshot = _snapshot.copyWith(
-        settings: DeviceSettings.fromJson(asStringMap(ev.data)),
-      );
-      _emit();
-    } else if (path == '/display' && ev.data is Map) {
-      _snapshot = _snapshot.copyWith(
-        display: DisplayState.fromJson(asStringMap(ev.data)),
-      );
-      _emit();
-    } else if (path == '/emergency' && ev.data is Map) {
-      _snapshot = _snapshot.copyWith(
-        emergency: EmergencyState.fromJson(asStringMap(ev.data)),
-      );
-      _emit();
-    } else if (path == '/alerts' && ev.data is Map) {
-      final alerts = asStringMap(ev.data);
-      if (alerts['active'] is Map) {
-        _applyActiveAlertsMap(asStringMap(alerts['active']), clearFirst: true);
-      } else if (ev.isPut) {
-        _deviceAlerts.clear();
+    if (rebuildAll || isHeartbeatEvent) {
+      final hbMap = _readChildMap(_rawRoot, 'heartbeat');
+      if (hbMap.isNotEmpty) {
+        _applyHeartbeatMap(hbMap);
       }
-      if (alerts['log'] is Map) {
-        _applyAlertLogMap(asStringMap(alerts['log']));
-      }
-      _emit();
-    } else if (path == '/alerts/active') {
-      _onAlertsEvent(
-        SseEvent(
-          event: ev.event,
-          rawData: ev.rawData,
-          path: '/',
-          data: ev.data,
-        ),
-      );
-    } else if (path.startsWith('/alerts/active/')) {
-      final subPath = path.substring('/alerts/active'.length);
-      _onAlertsEvent(
-        SseEvent(
-          event: ev.event,
-          rawData: ev.rawData,
-          path: subPath,
-          data: ev.data,
-        ),
-      );
-    } else if (path == '/alerts/log' && ev.data is Map) {
-      _applyAlertLogMap(asStringMap(ev.data));
-      _emit();
-    } else if (path.startsWith('/alerts/log/') && ev.data is Map) {
-      final merged = <AlertItem>[
-        AlertItem.fromJson(asStringMap(ev.data)),
-        ..._snapshot.alertLog,
-      ]..sort((a, b) => b.sinceMs.compareTo(a.sinceMs));
-      _snapshot = _snapshot.copyWith(
-        alertLog: merged.length > 50 ? merged.sublist(0, 50) : merged,
-      );
-      _emit();
-    } else if (path == '/acknowledgements') {
-      _onAckEvent(
-        SseEvent(
-          event: ev.event,
-          rawData: ev.rawData,
-          path: '/',
-          data: ev.data,
-        ),
-      );
-    } else if (path.startsWith('/acknowledgements/')) {
-      final subPath = path.substring('/acknowledgements'.length);
-      _onAckEvent(
-        SseEvent(
-          event: ev.event,
-          rawData: ev.rawData,
-          path: subPath,
-          data: ev.data,
-        ),
-      );
     }
-    // Note: /telemetry/history/* incremental writes are ignored because
-    // /telemetry/latest already appends every new sample to _history.
-  }
-
-  void _applyRootMap(Map<String, dynamic> root, {required bool clearMissing}) {
-    if (clearMissing) {
-      _deviceAlerts.clear();
-    }
-    if (root['meta'] is Map) {
-      _snapshot = _snapshot.copyWith(
-        meta: DeviceMeta.fromJson(asStringMap(root['meta'])),
-      );
-    }
-    if (root['telemetry'] is Map) {
-      _applyTelemetryMap(
-        asStringMap(root['telemetry']),
-        replaceHistory: clearMissing,
-      );
-    }
-    if (root['heartbeat'] is Map) {
-      _applyHeartbeatMap(asStringMap(root['heartbeat']));
-    }
-    if (root['reportedState'] is Map) {
+    if (rebuildAll || affectedKeys.contains('reportedState')) {
       _snapshot = _snapshot.copyWith(
         reportedState: ReportedState.fromJson(
-          asStringMap(root['reportedState']),
+          _readChildMap(_rawRoot, 'reportedState'),
         ),
       );
     }
-    if (root['desiredState'] is Map) {
+    if (rebuildAll || affectedKeys.contains('desiredState')) {
       _snapshot = _snapshot.copyWith(
-        desiredState: DesiredState.fromJson(asStringMap(root['desiredState'])),
+        desiredState: DesiredState.fromJson(
+          _readChildMap(_rawRoot, 'desiredState'),
+        ),
       );
     }
-    if (root['settings'] is Map) {
+    if (rebuildAll || affectedKeys.contains('settings')) {
       _snapshot = _snapshot.copyWith(
-        settings: DeviceSettings.fromJson(asStringMap(root['settings'])),
+        settings: DeviceSettings.fromJson(_readChildMap(_rawRoot, 'settings')),
       );
     }
-    if (root['display'] is Map) {
+    if (rebuildAll || affectedKeys.contains('display')) {
       _snapshot = _snapshot.copyWith(
-        display: DisplayState.fromJson(asStringMap(root['display'])),
+        display: DisplayState.fromJson(_readChildMap(_rawRoot, 'display')),
       );
     }
-    if (root['emergency'] is Map) {
+    if (rebuildAll || affectedKeys.contains('emergency')) {
       _snapshot = _snapshot.copyWith(
-        emergency: EmergencyState.fromJson(asStringMap(root['emergency'])),
+        emergency: EmergencyState.fromJson(
+          _readChildMap(_rawRoot, 'emergency'),
+        ),
       );
     }
-    if (root['alerts'] is Map) {
-      final alerts = asStringMap(root['alerts']);
-      if (alerts['active'] is Map) {
-        _applyActiveAlertsMap(
-          asStringMap(alerts['active']),
-          clearFirst: clearMissing,
+    if (rebuildAll || affectedKeys.contains('alerts')) {
+      _rebuildActiveAlertsFromRaw();
+      _rebuildAlertLogFromRaw();
+    }
+    if (rebuildAll || affectedKeys.contains('acknowledgements')) {
+      _rebuildAcksFromRaw();
+    }
+
+    _emit();
+  }
+
+  void _rebuildHistoryFromRaw() {
+    final histMap = _readNestedMap(_rawRoot, const ['telemetry', 'history']);
+    final samples = <TelemetrySample>[];
+    for (final entry in histMap.values) {
+      if (entry is Map) {
+        samples.add(
+          TelemetrySample.fromTelemetry(Telemetry.fromJson(asStringMap(entry))),
         );
       }
-      if (alerts['log'] is Map) {
-        _applyAlertLogMap(asStringMap(alerts['log']));
-      }
     }
-    if (root['acknowledgements'] is Map) {
-      _applyAcksMap(asStringMap(root['acknowledgements']));
+    samples.sort((a, b) => a.seq.compareTo(b.seq));
+    _history
+      ..clear()
+      ..addAll(
+        samples.length > AppConfig.maxHistoryPoints
+            ? samples.sublist(samples.length - AppConfig.maxHistoryPoints)
+            : samples,
+      );
+  }
+
+  void _rebuildActiveAlertsFromRaw() {
+    final activeMap = _readNestedMap(_rawRoot, const ['alerts', 'active']);
+    _deviceAlerts.clear();
+    for (final entry in activeMap.entries) {
+      if (entry.value is Map) {
+        _deviceAlerts[entry.key] = AlertItem.fromJson(
+          asStringMap(entry.value),
+          fallbackType: entry.key,
+        );
+      }
     }
   }
 
-  void _applyTelemetryMap(
-    Map<String, dynamic> telMap, {
-    required bool replaceHistory,
-  }) {
-    if (replaceHistory && telMap['history'] is Map) {
-      final samples = <TelemetrySample>[];
-      for (final entry in (telMap['history'] as Map).values) {
-        if (entry is Map) {
-          samples.add(
-            TelemetrySample.fromTelemetry(
-              Telemetry.fromJson(asStringMap(entry)),
-            ),
-          );
-        }
+  void _rebuildAlertLogFromRaw() {
+    final logMap = _readNestedMap(_rawRoot, const ['alerts', 'log']);
+    final logs = <AlertItem>[];
+    for (final entry in logMap.values) {
+      if (entry is Map) {
+        logs.add(AlertItem.fromJson(asStringMap(entry)));
       }
-      samples.sort((a, b) => a.seq.compareTo(b.seq));
-      _history
-        ..clear()
-        ..addAll(
-          samples.length > AppConfig.maxHistoryPoints
-              ? samples.sublist(samples.length - AppConfig.maxHistoryPoints)
-              : samples,
+    }
+    logs.sort((a, b) => b.sinceMs.compareTo(a.sinceMs));
+    _snapshot = _snapshot.copyWith(
+      alertLog: logs.length > 50 ? logs.sublist(0, 50) : logs,
+    );
+  }
+
+  void _rebuildAcksFromRaw() {
+    final acksMap = _readChildMap(_rawRoot, 'acknowledgements');
+    // Keep local synthetic rejected acks only if they're not in RTDB; remove
+    // any ack key removed from RTDB on PUT/null delete.
+    final next = <String, CommandAck>{};
+    for (final entry in acksMap.entries) {
+      if (entry.value is Map) {
+        final ack = CommandAck.fromJson(
+          asStringMap(entry.value),
+          fallbackCommandId: entry.key,
         );
+        next[ack.commandId] = ack;
+        _pendingTracker.resolve(ack);
+      }
     }
-    if (telMap['latest'] is Map) {
-      _recordTelemetry(Telemetry.fromJson(asStringMap(telMap['latest'])));
-    }
+    _acks
+      ..clear()
+      ..addAll(next);
   }
 
   void _applyHeartbeatMap(Map<String, dynamic> map) {
@@ -465,47 +412,6 @@ class CloudDeviceRepository implements DeviceRepository {
     }
   }
 
-  void _applyActiveAlertsMap(
-    Map<String, dynamic> map, {
-    required bool clearFirst,
-  }) {
-    if (clearFirst) _deviceAlerts.clear();
-    for (final entry in map.entries) {
-      if (entry.value is Map) {
-        _deviceAlerts[entry.key] = AlertItem.fromJson(
-          asStringMap(entry.value),
-          fallbackType: entry.key,
-        );
-      }
-    }
-  }
-
-  void _applyAlertLogMap(Map<String, dynamic> map) {
-    final logs = <AlertItem>[];
-    for (final entry in map.values) {
-      if (entry is Map) {
-        logs.add(AlertItem.fromJson(asStringMap(entry)));
-      }
-    }
-    logs.sort((a, b) => b.sinceMs.compareTo(a.sinceMs));
-    _snapshot = _snapshot.copyWith(
-      alertLog: logs.length > 50 ? logs.sublist(0, 50) : logs,
-    );
-  }
-
-  void _applyAcksMap(Map<String, dynamic> map) {
-    for (final entry in map.entries) {
-      if (entry.value is Map) {
-        final ack = CommandAck.fromJson(
-          asStringMap(entry.value),
-          fallbackCommandId: entry.key,
-        );
-        _acks[ack.commandId] = ack;
-        _pendingTracker.resolve(ack);
-      }
-    }
-  }
-
   void _recordTelemetry(Telemetry t) {
     _snapshot = _snapshot.copyWith(telemetry: t);
     final sample = TelemetrySample.fromTelemetry(t);
@@ -515,47 +421,6 @@ class CloudDeviceRepository implements DeviceRepository {
         _history.removeRange(0, _history.length - AppConfig.maxHistoryPoints);
       }
     }
-  }
-
-  void _onAlertsEvent(SseEvent ev) {
-    if (!ev.isPut && !ev.isPatch) return;
-    if (ev.path == '/') {
-      _deviceAlerts.clear();
-      if (ev.data is Map) {
-        _applyActiveAlertsMap(asStringMap(ev.data), clearFirst: false);
-      }
-    } else if (ev.path != null) {
-      final key = ev.path!.replaceFirst('/', '').split('/').first;
-      if (key.isNotEmpty) {
-        if (ev.data == null) {
-          _deviceAlerts.remove(key);
-        } else if (ev.data is Map) {
-          _deviceAlerts[key] = AlertItem.fromJson(
-            asStringMap(ev.data),
-            fallbackType: key,
-          );
-        }
-      }
-    }
-    _emit();
-  }
-
-  void _onAckEvent(SseEvent ev) {
-    if (!ev.isPut && !ev.isPatch) return;
-    if (ev.path == '/') {
-      if (ev.data is Map) {
-        _applyAcksMap(asStringMap(ev.data));
-      }
-    } else if (ev.path != null && ev.data is Map) {
-      final key = ev.path!.replaceFirst('/', '').split('/').first;
-      final ack = CommandAck.fromJson(
-        asStringMap(ev.data),
-        fallbackCommandId: key,
-      );
-      _acks[ack.commandId] = ack;
-      _pendingTracker.resolve(ack);
-    }
-    _emit();
   }
 
   @override
@@ -780,4 +645,199 @@ class CloudDeviceRepository implements DeviceRepository {
     unawaited(stop());
     _controller.close();
   }
+}
+
+/// Applies Firebase RTDB REST SSE `put` / `patch` semantics to [root].
+///
+/// - `PUT`: replaces the value at [path] completely (`null` deletes it).
+/// - `PATCH`: merges each entry of [data] into [path] (supporting slash-delimited
+///   nested paths and `null` deletion) while preserving omitted siblings.
+void applyRtdbSseEvent(
+  Map<String, dynamic> root, {
+  required bool isPut,
+  required String path,
+  required dynamic data,
+}) {
+  final baseSegments = _splitRtdbPath(path);
+  if (isPut) {
+    if (baseSegments.isEmpty) {
+      root.clear();
+      if (data is Map) {
+        final cloned = _cloneRtdbValue(data);
+        if (cloned is Map<String, dynamic>) {
+          root.addAll(cloned);
+        }
+      }
+      return;
+    }
+    if (data == null) {
+      _deleteAtPath(root, baseSegments);
+    } else {
+      _setAtPath(root, baseSegments, _cloneRtdbValue(data));
+    }
+    return;
+  }
+
+  // PATCH semantics
+  if (data is! Map) return;
+  for (final entry in data.entries) {
+    final keyPath = _splitRtdbPath(entry.key.toString());
+    if (keyPath.isEmpty) continue;
+    final fullPath = [...baseSegments, ...keyPath];
+    if (entry.value == null) {
+      _deleteAtPath(root, fullPath);
+    } else {
+      _setAtPath(root, fullPath, _cloneRtdbValue(entry.value));
+    }
+  }
+}
+
+List<String> _splitRtdbPath(String path) {
+  return path
+      .split('/')
+      .where((segment) => segment.isNotEmpty)
+      .toList(growable: false);
+}
+
+dynamic _cloneRtdbValue(dynamic value) {
+  if (value is Map) {
+    final out = <String, dynamic>{};
+    for (final entry in value.entries) {
+      final clonedChild = _cloneRtdbValue(entry.value);
+      if (clonedChild != null) {
+        out[entry.key.toString()] = clonedChild;
+      }
+    }
+    return out.isEmpty ? null : out;
+  }
+  if (value is List) {
+    return value.map(_cloneRtdbValue).toList(growable: false);
+  }
+  return value;
+}
+
+void _setAtPath(Map<String, dynamic> root, List<String> segments, dynamic val) {
+  if (segments.isEmpty) return;
+  if (val == null) {
+    _deleteAtPath(root, segments);
+    return;
+  }
+  Map<String, dynamic> cursor = root;
+  for (var i = 0; i < segments.length - 1; i++) {
+    final key = segments[i];
+    final existing = cursor[key];
+    if (existing is Map<String, dynamic>) {
+      cursor = existing;
+    } else {
+      final child = <String, dynamic>{};
+      cursor[key] = child;
+      cursor = child;
+    }
+  }
+  cursor[segments.last] = val;
+}
+
+void _deleteAtPath(Map<String, dynamic> root, List<String> segments) {
+  if (segments.isEmpty) return;
+  final parents = <(Map<String, dynamic> map, String key)>[];
+  Map<String, dynamic> cursor = root;
+  for (var i = 0; i < segments.length - 1; i++) {
+    final key = segments[i];
+    final next = cursor[key];
+    if (next is! Map<String, dynamic>) {
+      return;
+    }
+    parents.add((cursor, key));
+    cursor = next;
+  }
+  cursor.remove(segments.last);
+  // Remove empty ancestor maps just like Firebase RTDB.
+  for (var i = parents.length - 1; i >= 0; i--) {
+    final (parent, key) = parents[i];
+    final child = parent[key];
+    if (child is Map && child.isEmpty) {
+      parent.remove(key);
+    } else {
+      break;
+    }
+  }
+}
+
+Set<String> _affectedTopLevelKeys(
+  List<String> segments,
+  dynamic data,
+  bool isPatch,
+) {
+  if (segments.isNotEmpty) {
+    return {segments.first};
+  }
+  if (isPatch && data is Map) {
+    final keys = <String>{};
+    for (final k in data.keys) {
+      final parts = _splitRtdbPath(k.toString());
+      if (parts.isNotEmpty) keys.add(parts.first);
+    }
+    return keys;
+  }
+  return const {
+    'meta',
+    'telemetry',
+    'heartbeat',
+    'reportedState',
+    'desiredState',
+    'settings',
+    'display',
+    'emergency',
+    'alerts',
+    'acknowledgements',
+  };
+}
+
+bool _pathTouchesLatestTelemetry(
+  List<String> segments,
+  dynamic data,
+  bool isPatch,
+) {
+  if (segments.isEmpty) {
+    if (data is! Map) return false;
+    if (!isPatch) return data['telemetry'] is Map && (data['telemetry'] as Map)['latest'] is Map;
+    for (final k in data.keys) {
+      final parts = _splitRtdbPath(k.toString());
+      if (parts.isNotEmpty && parts.first == 'telemetry') {
+        if (parts.length == 1 && data[k] is Map && (data[k] as Map)['latest'] is Map) {
+          return true;
+        }
+        if (parts.length >= 2 && parts[1] == 'latest') return true;
+      }
+    }
+    return false;
+  }
+  if (segments.first != 'telemetry') return false;
+  if (segments.length == 1) {
+    if (data is! Map) return false;
+    if (!isPatch) return data['latest'] is Map;
+    for (final k in data.keys) {
+      final parts = _splitRtdbPath(k.toString());
+      if (parts.isNotEmpty && parts.first == 'latest') return true;
+    }
+    return false;
+  }
+  return segments[1] == 'latest';
+}
+
+Map<String, dynamic> _readChildMap(Map<String, dynamic> root, String key) {
+  final v = root[key];
+  return v is Map ? asStringMap(v) : const <String, dynamic>{};
+}
+
+Map<String, dynamic> _readNestedMap(
+  Map<String, dynamic> root,
+  List<String> segments,
+) {
+  dynamic cursor = root;
+  for (final segment in segments) {
+    if (cursor is! Map) return const <String, dynamic>{};
+    cursor = cursor[segment];
+  }
+  return cursor is Map ? asStringMap(cursor) : const <String, dynamic>{};
 }

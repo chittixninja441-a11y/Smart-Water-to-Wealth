@@ -33,12 +33,20 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final snapAsync = ref.watch(deviceSnapshotProvider);
     final snap = snapAsync.value ?? const DeviceSnapshot();
+    final inFlight = ref.watch(inFlightCommandsProvider);
     final role = ref.watch(authControllerProvider).effectiveRole;
     final connectionMode = ref.watch(
       appPreferencesProvider.select((p) => p.connectionMode),
     );
     final tel = snap.telemetry;
     final activeAlerts = snap.unacknowledgedActiveAlerts;
+    final estopBusy = inFlight.contains(ProtocolActions.emergencyStop);
+    final allOffBusy =
+        inFlight.contains(ProtocolActions.allOff) ||
+        snap.isActionPending(ProtocolActions.allOff);
+    final pingBusy =
+        inFlight.contains(ProtocolActions.ping) ||
+        snap.isActionPending(ProtocolActions.ping);
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -134,11 +142,22 @@ class DashboardScreen extends ConsumerWidget {
                     borderRadius: BorderRadius.circular(AppSpacing.radius),
                   ),
                 ),
-                onPressed: () => triggerEmergencyStopFlow(context, ref),
-                icon: const Icon(Icons.emergency_rounded, size: 28),
-                label: const Text(
-                  'EMERGENCY STOP',
-                  style: TextStyle(
+                onPressed: estopBusy
+                    ? null
+                    : () => triggerEmergencyStopFlow(context, ref),
+                icon: estopBusy
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.emergency_rounded, size: 28),
+                label: Text(
+                  estopBusy ? 'SENDING...' : 'EMERGENCY STOP',
+                  style: const TextStyle(
                     fontWeight: FontWeight.w900,
                     letterSpacing: 0.5,
                   ),
@@ -268,7 +287,14 @@ class DashboardScreen extends ConsumerWidget {
               children: kStageDescriptors.map((stage) {
                 final on = snap.reportedState.isStageOn(stage.stageNumber);
                 final speed = snap.reportedState.stageSpeed(stage.stageNumber);
-                final pending = snap.isStagePending(stage.stageNumber);
+                final pending =
+                    snap.isStagePending(stage.stageNumber) ||
+                    inFlight.contains(
+                      '${ProtocolActions.stageSet}:${stage.stageNumber}',
+                    ) ||
+                    inFlight.contains(
+                      '${ProtocolActions.setSpeed}:${stage.stageNumber}',
+                    );
                 return SizedBox(
                   width: w,
                   child: InkWell(
@@ -370,12 +396,15 @@ class DashboardScreen extends ConsumerWidget {
                       final canAct = role.canControl && snap.isLive;
                       final tiles = [
                         _QuickActionTile(
-                          title: 'All OFF',
-                          subtitle: 'Stop all outputs',
+                          title: allOffBusy ? 'Sending...' : 'All OFF',
+                          subtitle: allOffBusy
+                              ? 'Waiting for ESP32'
+                              : 'Stop all outputs',
                           icon: Icons.power_settings_new_rounded,
                           accent: AppColors.emergency,
                           highlighted: true,
-                          enabled: canAct,
+                          enabled: canAct && !allOffBusy,
+                          busy: allOffBusy,
                           onTap: () => dispatchCommandWithFeedback(
                             context,
                             ref,
@@ -415,11 +444,14 @@ class DashboardScreen extends ConsumerWidget {
                           ),
                         ),
                         _QuickActionTile(
-                          title: 'PING',
-                          subtitle: 'Test link',
+                          title: pingBusy ? 'Sending...' : 'PING',
+                          subtitle: pingBusy
+                              ? 'Waiting for ESP32'
+                              : 'Test link',
                           icon: Icons.network_ping_rounded,
                           accent: AppColors.cyan,
-                          enabled: canAct,
+                          enabled: canAct && !pingBusy,
+                          busy: pingBusy,
                           onTap: () => dispatchCommandWithFeedback(
                             context,
                             ref,
@@ -804,6 +836,7 @@ class _QuickActionTile extends StatelessWidget {
   final Color accent;
   final bool highlighted;
   final bool enabled;
+  final bool busy;
   final VoidCallback? onTap;
 
   const _QuickActionTile({
@@ -813,6 +846,7 @@ class _QuickActionTile extends StatelessWidget {
     required this.accent,
     this.highlighted = false,
     this.enabled = true,
+    this.busy = false,
     this.onTap,
   });
 
@@ -852,7 +886,15 @@ class _QuickActionTile extends StatelessWidget {
                   color: tint.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, size: 18, color: tint),
+                child: busy
+                    ? Padding(
+                        padding: const EdgeInsets.all(9),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: accent,
+                        ),
+                      )
+                    : Icon(icon, size: 18, color: tint),
               ),
               const SizedBox(width: 9),
               Expanded(

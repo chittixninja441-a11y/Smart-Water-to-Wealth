@@ -24,7 +24,13 @@ class LocalLanClient {
   final SecureKvStore _secureStore;
   final Duration _timeout;
   final void Function(int bytes)? onBytesReceived;
-  Future<void> _requestLock = Future<void>.value();
+  Future<void> _counterLock = Future<void>.value();
+  final Map<String, int> _lastIssuedCounters = {};
+  final List<_PrioritySignedTask> _pendingQueue = [];
+  int _taskSeq = 0;
+  int _inFlightCommands = 0;
+  int _inFlightPolls = 0;
+  bool _drainingQueue = false;
 
   LocalLanClient({
     required this._client,
@@ -209,6 +215,7 @@ class LocalLanClient {
         pairedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
       await savePairedDevice(paired);
+      _lastIssuedCounters[paired.pairId] = paired.counter;
       return Ok(paired);
     } on TimeoutException {
       return const Err(
@@ -276,6 +283,7 @@ class LocalLanClient {
       method: 'GET',
       path: '/api/status',
       body: '',
+      priority: _RequestPriority.poll,
     );
     return switch (res) {
       Ok(:final value) => Ok(asStringMap(jsonDecode(value.response.body))),
@@ -288,11 +296,16 @@ class LocalLanClient {
     DeviceCommand command,
   ) async {
     final body = jsonEncode(command.toLocalJson());
+    final isEmergency =
+        command.action == 'EMERGENCY_STOP' || command.priority >= 10;
     final res = await _signedRequest(
       device: device,
       method: 'POST',
       path: '/api/command',
       body: body,
+      priority: isEmergency
+          ? _RequestPriority.emergency
+          : _RequestPriority.command,
     );
     return switch (res) {
       Ok(:final value) => Ok(
@@ -410,7 +423,37 @@ class LocalLanClient {
   }
 
   Future<void> clearPairedDevice() {
+    _lastIssuedCounters.clear();
     return _secureStore.delete(SecureKeys.pairedDeviceJson);
+  }
+
+  Future<T> _withCounterLock<T>(Future<T> Function() fn) {
+    final prev = _counterLock;
+    final completer = Completer<void>();
+    _counterLock = prev.then((_) => completer.future);
+    return prev.then((_) async {
+      try {
+        return await fn();
+      } finally {
+        completer.complete();
+      }
+    });
+  }
+
+  Future<(PairedDevice, int)> _allocateNextCounter(PairedDevice device) {
+    return _withCounterLock(() async {
+      final persisted = await loadPairedDevice();
+      final active = (persisted != null && persisted.pairId == device.pairId)
+          ? persisted
+          : device;
+      final cached = _lastIssuedCounters[active.pairId] ?? 0;
+      final base = active.counter > cached ? active.counter : cached;
+      final nextCounter = base + 1;
+      _lastIssuedCounters[active.pairId] = nextCounter;
+      final updated = active.copyWith(counter: nextCounter);
+      await savePairedDevice(updated);
+      return (updated, nextCounter);
+    });
   }
 
   Future<Result<_SignedCallResult>> _signedRequest({
@@ -418,43 +461,92 @@ class LocalLanClient {
     required String method,
     required String path,
     required String body,
+    int priority = _RequestPriority.command,
     bool isRetryAfter409 = false,
   }) {
-    // Serialize counter read/increment/send so concurrent calls (e.g. status
-    // polling + command tap) never reuse the same X-W2W-Counter value.
-    final prev = _requestLock;
-    final completer = Completer<void>();
-    _requestLock = prev.then((_) => completer.future);
-    return prev.then((_) async {
-      try {
-        return await _signedRequestLocked(
-          device: device,
-          method: method,
-          path: path,
-          body: body,
-          isRetryAfter409: isRetryAfter409,
-        );
-      } finally {
-        completer.complete();
-      }
+    final completer = Completer<Result<_SignedCallResult>>();
+    final task = _PrioritySignedTask(
+      seq: ++_taskSeq,
+      priority: priority,
+      run: () => _executeSignedRequest(
+        device: device,
+        method: method,
+        path: path,
+        body: body,
+        priority: priority,
+        isRetryAfter409: isRetryAfter409,
+      ),
+      completer: completer,
+    );
+    _pendingQueue.add(task);
+    _pendingQueue.sort((a, b) {
+      final p = b.priority.compareTo(a.priority);
+      return p != 0 ? p : a.seq.compareTo(b.seq);
     });
+    _pumpQueue();
+    return completer.future;
   }
 
-  Future<Result<_SignedCallResult>> _signedRequestLocked({
+  void _pumpQueue() {
+    if (_drainingQueue) return;
+    _drainingQueue = true;
+    try {
+      while (_pendingQueue.isNotEmpty) {
+        final next = _pendingQueue.first;
+        // Emergency commands dispatch immediately even if a poll or normal
+        // command is currently in flight. Normal commands dispatch immediately
+        // if only status polls are in flight (never wait behind slow polls).
+        // Status polls wait until nothing else is in flight.
+        final canStart = switch (next.priority) {
+          _RequestPriority.emergency => true,
+          _RequestPriority.command => _inFlightCommands == 0,
+          _ => _inFlightCommands == 0 && _inFlightPolls == 0,
+        };
+        if (!canStart) break;
+
+        _pendingQueue.removeAt(0);
+        if (next.priority == _RequestPriority.poll) {
+          _inFlightPolls++;
+        } else {
+          _inFlightCommands++;
+        }
+        unawaited(
+          next
+              .run()
+              .then((res) {
+                if (!next.completer.isCompleted) next.completer.complete(res);
+              })
+              .catchError((Object e, StackTrace st) {
+                if (!next.completer.isCompleted) {
+                  next.completer.completeError(e, st);
+                }
+              })
+              .whenComplete(() {
+                if (next.priority == _RequestPriority.poll) {
+                  _inFlightPolls--;
+                } else {
+                  _inFlightCommands--;
+                }
+                _pumpQueue();
+              }),
+        );
+      }
+    } finally {
+      _drainingQueue = false;
+    }
+  }
+
+  Future<Result<_SignedCallResult>> _executeSignedRequest({
     required PairedDevice device,
     required String method,
     required String path,
     required String body,
+    required int priority,
     bool isRetryAfter409 = false,
   }) async {
-    // Always load latest persisted counter so concurrent callers stay monotonic.
-    final persisted = await loadPairedDevice();
-    final active = (persisted != null && persisted.pairId == device.pairId)
-        ? persisted
-        : device;
-    final nextCounter = active.counter + 1;
-    final updated = active.copyWith(counter: nextCounter);
-    await savePairedDevice(updated);
+    // Allocate a strictly increasing HMAC counter under the fast counter lock
+    // (does NOT hold the lock across the HTTP round-trip).
+    final (updated, nextCounter) = await _allocateNextCounter(device);
 
     final sig = HmacSigner.signLocalRequest(
       sessionKey: updated.sessionKey,
@@ -483,19 +575,51 @@ class LocalLanClient {
       }
       onBytesReceived?.call(response.bodyBytes.length);
 
-      // DATABASE_SCHEMA §4.2: on 409 REPLAY, resync counter and retry ONCE.
-      if (response.statusCode == 409 && !isRetryAfter409) {
-        final synced = await getServerCounter(updated);
-        if (synced case Ok(:final value)) {
-          final resynced = updated.copyWith(counter: value);
-          await savePairedDevice(resynced);
-          return await _signedRequestLocked(
-            device: resynced,
-            method: method,
-            path: path,
-            body: body,
-            isRetryAfter409: true,
-          );
+      // DATABASE_SCHEMA §4.2: on 409 REPLAY, handle preemption cleanly.
+      if (response.statusCode == 409) {
+        final latestIssued = _lastIssuedCounters[updated.pairId] ?? nextCounter;
+        if (latestIssued > nextCounter) {
+          // A higher-priority command jumped ahead and reached the ESP32 first.
+          if (priority == _RequestPriority.poll) {
+            return const Err(
+              AppFailure(
+                code: 'STALE_POLL',
+                message: 'Status poll superseded by newer command.',
+                statusCode: 409,
+              ),
+            );
+          }
+          if (!isRetryAfter409) {
+            return await _executeSignedRequest(
+              device: updated,
+              method: method,
+              path: path,
+              body: body,
+              priority: priority,
+              isRetryAfter409: true,
+            );
+          }
+        }
+        if (!isRetryAfter409) {
+          final synced = await getServerCounter(updated);
+          if (synced case Ok(:final value)) {
+            final resynced = await _withCounterLock(() async {
+              final cur = _lastIssuedCounters[updated.pairId] ?? 0;
+              final targetCounter = cur > nextCounter ? cur : value;
+              _lastIssuedCounters[updated.pairId] = targetCounter;
+              final saved = updated.copyWith(counter: targetCounter);
+              await savePairedDevice(saved);
+              return saved;
+            });
+            return await _executeSignedRequest(
+              device: resynced,
+              method: method,
+              path: path,
+              body: body,
+              priority: priority,
+              isRetryAfter409: true,
+            );
+          }
         }
       }
 
@@ -541,6 +665,26 @@ class LocalLanClient {
       );
     }
   }
+}
+
+abstract final class _RequestPriority {
+  static const int poll = 0;
+  static const int command = 1;
+  static const int emergency = 2;
+}
+
+class _PrioritySignedTask {
+  final int seq;
+  final int priority;
+  final Future<Result<_SignedCallResult>> Function() run;
+  final Completer<Result<_SignedCallResult>> completer;
+
+  const _PrioritySignedTask({
+    required this.seq,
+    required this.priority,
+    required this.run,
+    required this.completer,
+  });
 }
 
 class _SignedCallResult {

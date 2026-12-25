@@ -35,6 +35,7 @@ class LocalDeviceRepository implements DeviceRepository {
   Timer? _pollTimer;
   DeviceSnapshot _snapshot = const DeviceSnapshot();
   bool _started = false;
+  int _lifecycleGen = 0;
   bool _polling = false;
   bool _authFailed = false;
   bool _reconnecting = false;
@@ -57,21 +58,27 @@ class LocalDeviceRepository implements DeviceRepository {
   Future<void> start() async {
     if (_started) return;
     _started = true;
+    final gen = ++_lifecycleGen;
     _liveness.reset();
     _reconnecting = true;
     _authFailed = false;
     _emit();
 
     await refresh();
+    if (!_started || gen != _lifecycleGen || _controller.isClosed) return;
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(
       AppConfig.localPollInterval,
-      (_) => unawaited(refresh()),
+      (_) {
+        if (!_started || gen != _lifecycleGen || _controller.isClosed) return;
+        unawaited(refresh());
+      },
     );
   }
 
   @override
   Future<void> stop() async {
+    _lifecycleGen++;
     _started = false;
     _pollTimer?.cancel();
     _pollTimer = null;
@@ -79,11 +86,12 @@ class LocalDeviceRepository implements DeviceRepository {
 
   @override
   Future<void> refresh() async {
-    if (_polling) return;
+    if (_polling || !_started) return;
+    final gen = _lifecycleGen;
     _polling = true;
     try {
       final res = await lanClient.getStatus(pairedDevice);
-      if (!_started) return;
+      if (!_started || gen != _lifecycleGen || _controller.isClosed) return;
 
       switch (res) {
         case Ok(:final value):
@@ -92,6 +100,9 @@ class LocalDeviceRepository implements DeviceRepository {
           _lastError = null;
           _applyStatusPayload(value);
         case Err(:final failure):
+          if (failure.code == 'STALE_POLL') {
+            return;
+          }
           if (failure.code == 'UNAUTHORIZED') {
             _authFailed = true;
           } else {
@@ -207,7 +218,9 @@ class LocalDeviceRepository implements DeviceRepository {
       case Ok(:final value):
         _acks[value.commandId] = value;
         _emit();
-        unawaited(refresh());
+        if (_started && !_controller.isClosed) {
+          unawaited(refresh());
+        }
         return value;
       case Err(:final failure):
         final ack = CommandAck(

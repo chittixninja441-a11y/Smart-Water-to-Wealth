@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/config/app_config.dart';
+import '../core/constants/protocol_constants.dart';
 import '../core/theme/app_theme.dart';
 import '../domain/models/device_snapshot.dart';
 import '../features/about/about_screen.dart';
@@ -212,27 +213,47 @@ class AppShell extends ConsumerWidget {
             ),
             Padding(
               padding: const EdgeInsets.only(right: 8, left: 4),
-              child: FilledButton.icon(
-                key: const Key('shell_emergency_button'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.emergency,
-                  foregroundColor: Colors.white,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compactBar ? 8 : 12,
-                    vertical: isShort ? 4 : 8,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: () => triggerEmergencyStopFlow(context, ref),
-                icon: const Icon(Icons.emergency_rounded, size: 16),
-                label: Text(
-                  compactBar ? 'STOP' : 'E-STOP',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
+              child: Builder(
+                builder: (ctx) {
+                  final estopBusy = ref
+                      .watch(inFlightCommandsProvider)
+                      .contains(ProtocolActions.emergencyStop);
+                  return FilledButton.icon(
+                    key: const Key('shell_emergency_button'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.emergency,
+                      foregroundColor: Colors.white,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compactBar ? 8 : 12,
+                        vertical: isShort ? 4 : 8,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: estopBusy
+                        ? null
+                        : () => triggerEmergencyStopFlow(context, ref),
+                    icon: estopBusy
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.emergency_rounded, size: 16),
+                    label: Text(
+                      estopBusy
+                          ? 'Sending...'
+                          : (compactBar ? 'STOP' : 'E-STOP'),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],

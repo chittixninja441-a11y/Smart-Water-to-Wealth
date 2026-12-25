@@ -419,6 +419,29 @@ final lastCommandFeedbackProvider =
       LastCommandFeedbackNotifier.new,
     );
 
+/// Tracks command lock keys currently in flight so buttons show "Sending..."
+/// immediately and ignore double taps until the ESP32 acknowledges.
+class InFlightCommandsNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const <String>{};
+
+  void start(String key) {
+    if (state.contains(key)) return;
+    state = {...state, key};
+  }
+
+  void finish(String key) {
+    if (!state.contains(key)) return;
+    final next = {...state}..remove(key);
+    state = Set.unmodifiable(next);
+  }
+}
+
+final inFlightCommandsProvider =
+    NotifierProvider<InFlightCommandsNotifier, Set<String>>(
+      InFlightCommandsNotifier.new,
+    );
+
 // ---------------------------------------------------------------------------
 // App Navigation Index
 // ---------------------------------------------------------------------------

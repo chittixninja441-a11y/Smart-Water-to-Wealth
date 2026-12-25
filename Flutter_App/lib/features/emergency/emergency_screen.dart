@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/constants/protocol_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
 import '../../domain/models/device_snapshot.dart';
@@ -16,10 +17,17 @@ class EmergencyScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final snap =
         ref.watch(deviceSnapshotProvider).value ?? const DeviceSnapshot();
+    final inFlight = ref.watch(inFlightCommandsProvider);
     final role = ref.watch(authControllerProvider).effectiveRole;
     final latched = snap.isEmergencyLatched;
     final em = snap.emergency;
-    final canRearm = role.canControl && snap.isLive && latched;
+    final stopBusy =
+        inFlight.contains(ProtocolActions.emergencyStop) ||
+        snap.isActionPending(ProtocolActions.emergencyStop);
+    final resetBusy =
+        inFlight.contains(ProtocolActions.emergencyReset) ||
+        snap.isActionPending(ProtocolActions.emergencyReset);
+    final canRearm = role.canControl && snap.isLive && latched && !resetBusy;
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -93,18 +101,30 @@ class EmergencyScreen extends ConsumerWidget {
                       borderRadius: BorderRadius.circular(20),
                     ),
                   ),
-                  onPressed: () => triggerEmergencyStopFlow(context, ref),
-                  child: const Row(
+                  onPressed: stopBusy
+                      ? null
+                      : () => triggerEmergencyStopFlow(context, ref),
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.stop_circle_rounded, size: 42),
-                      SizedBox(width: 12),
+                      if (stopBusy)
+                        const SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: Colors.white,
+                          ),
+                        )
+                      else
+                        const Icon(Icons.stop_circle_rounded, size: 42),
+                      const SizedBox(width: 12),
                       Flexible(
                         child: Text(
-                          'EMERGENCY STOP',
+                          stopBusy ? 'SENDING...' : 'EMERGENCY STOP',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 22,
                             fontWeight: FontWeight.w900,
                             letterSpacing: 0.8,
@@ -132,8 +152,18 @@ class EmergencyScreen extends ConsumerWidget {
                   onPressed: canRearm
                       ? () => triggerEmergencyResetFlow(context, ref)
                       : null,
-                  icon: const Icon(Icons.lock_reset_rounded),
-                  label: const Text('Rearm System (Requires RESET)'),
+                  icon: resetBusy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.lock_reset_rounded),
+                  label: Text(
+                    resetBusy
+                        ? 'Sending...'
+                        : 'Rearm System (Requires RESET)',
+                  ),
                 ),
               ),
               if (!latched) ...[

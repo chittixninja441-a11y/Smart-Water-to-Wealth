@@ -7,7 +7,17 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/models/command_ack.dart';
 import 'emergency_dialogs.dart';
 
-/// Shared helper to dispatch a command and surface the ack via SnackBar.
+/// Computes a stable double-tap lock key for a command dispatch.
+String commandLockKey(String action, Map<String, dynamic> params) {
+  final stage = params['stage'];
+  if (stage != null) {
+    return '$action:$stage';
+  }
+  return action;
+}
+
+/// Shared helper to dispatch a command with immediate "Sending..." feedback,
+/// double-tap protection, and acknowledgement-only success reporting.
 Future<CommandAck?> dispatchCommandWithFeedback(
   BuildContext context,
   WidgetRef ref, {
@@ -15,41 +25,85 @@ Future<CommandAck?> dispatchCommandWithFeedback(
   Map<String, dynamic> params = const {},
   int ttlMs = 15000,
   int priority = 0,
+  String? lockKey,
 }) async {
+  final effectiveLockKey = lockKey ?? commandLockKey(action, params);
+  final inFlight = ref.read(inFlightCommandsProvider);
+  if (inFlight.contains(effectiveLockKey)) {
+    return null;
+  }
+
+  final inFlightNotifier = ref.read(inFlightCommandsProvider.notifier);
+  final feedbackNotifier = ref.read(lastCommandFeedbackProvider.notifier);
   final repo = ref.read(deviceRepositoryProvider);
-  final ack = await repo.sendCommand(
-    action,
-    params: params,
-    ttlMs: ttlMs,
-    priority: priority,
+  final messenger = ScaffoldMessenger.maybeOf(context);
+
+  inFlightNotifier.start(effectiveLockKey);
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(
+      duration: Duration(milliseconds: ttlMs + 2000),
+      content: Row(
+        children: [
+          const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text('Sending $action... waiting for ESP32.'),
+          ),
+        ],
+      ),
+    ),
   );
-  ref.read(lastCommandFeedbackProvider.notifier).setAck(ack);
+
+  CommandAck? ack;
+  try {
+    ack = await repo.sendCommand(
+      action,
+      params: params,
+      ttlMs: ttlMs,
+      priority: priority,
+    );
+  } finally {
+    try {
+      inFlightNotifier.finish(effectiveLockKey);
+    } catch (_) {
+      // ProviderContainer may already be disposed during screen teardown.
+    }
+  }
+
+  try {
+    feedbackNotifier.setAck(ack);
+  } catch (_) {}
 
   if (!context.mounted) return ack;
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return ack;
+  final postMessenger = ScaffoldMessenger.maybeOf(context) ?? messenger;
+  if (postMessenger == null) return ack;
 
-  messenger.hideCurrentSnackBar();
+  postMessenger.hideCurrentSnackBar();
   if (ack == null) {
-    messenger.showSnackBar(
+    postMessenger.showSnackBar(
       SnackBar(
         content: Text('$action timed out awaiting ESP32 acknowledgement.'),
         backgroundColor: AppColors.warning,
       ),
     );
   } else if (ack.isExecuted) {
-    messenger.showSnackBar(
+    postMessenger.showSnackBar(
       SnackBar(content: Text('${ack.action}: ${ack.displayMessage}')),
     );
   } else if (ack.isPartial) {
-    messenger.showSnackBar(
+    postMessenger.showSnackBar(
       SnackBar(
         content: Text('${ack.action}: ${ack.displayMessage}'),
         backgroundColor: AppColors.warning,
       ),
     );
   } else {
-    messenger.showSnackBar(
+    postMessenger.showSnackBar(
       SnackBar(
         content: Text('${ack.action} rejected: ${ack.displayMessage}'),
         backgroundColor: AppColors.emergency,
@@ -63,6 +117,9 @@ Future<void> triggerEmergencyStopFlow(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  if (ref.read(inFlightCommandsProvider).contains(ProtocolActions.emergencyStop)) {
+    return;
+  }
   final reason = await showEmergencyStopConfirmDialog(context);
   if (reason == null || !context.mounted) return;
   await dispatchCommandWithFeedback(
@@ -79,6 +136,11 @@ Future<void> triggerEmergencyResetFlow(
   BuildContext context,
   WidgetRef ref,
 ) async {
+  if (ref
+      .read(inFlightCommandsProvider)
+      .contains(ProtocolActions.emergencyReset)) {
+    return;
+  }
   final confirmed = await showEmergencyResetDialog(context);
   if (!confirmed || !context.mounted) return;
   await dispatchCommandWithFeedback(
