@@ -17,54 +17,59 @@ class AboutScreen extends ConsumerWidget {
     List<String> current,
   ) async {
     final ctrl = TextEditingController(text: current.join('\n'));
-    final saved = await showDialog<List<String>>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Edit Project Team'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Enter one team member name per line (stored locally on this device).',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: ctrl,
-                maxLines: 8,
-                decoration: const InputDecoration(
-                  hintText: 'Ankit Patel\nMD. Kaif',
+    List<String>? saved;
+    try {
+      saved = await showDialog<List<String>>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Edit Project Team'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Enter one team member name per line (stored locally on this device).',
+                  style: TextStyle(fontSize: 12),
                 ),
-              ),
-            ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ctrl,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    hintText: 'Ankit Patel\nMD. Kaif',
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(ctx).pop(AppConfig.defaultTeamMembers),
+              child: const Text('Reset Defaults'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final lines = ctrl.text
+                    .split('\n')
+                    .map((e) => e.trim())
+                    .where((e) => e.isNotEmpty)
+                    .toList();
+                Navigator.of(ctx).pop(lines.isEmpty ? null : lines);
+              },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(AppConfig.defaultTeamMembers),
-            child: const Text('Reset Defaults'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final lines = ctrl.text
-                  .split('\n')
-                  .map((e) => e.trim())
-                  .where((e) => e.isNotEmpty)
-                  .toList();
-              Navigator.of(ctx).pop(lines.isEmpty ? null : lines);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      ctrl.dispose();
+    }
     if (saved != null) {
       await ref.read(appPreferencesProvider.notifier).setTeamMembers(saved);
     }

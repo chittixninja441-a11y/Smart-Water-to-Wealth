@@ -251,13 +251,16 @@ class CloudDeviceRepository implements DeviceRepository {
 
     final segments = _splitRtdbPath(path);
     final affectedKeys = _affectedTopLevelKeys(segments, ev.data, ev.isPatch);
-    final replaceHistory =
-        ev.isPut &&
-        (segments.isEmpty ||
-            (segments.length == 1 && segments.first == 'telemetry') ||
-            (segments.length == 2 &&
-                segments[0] == 'telemetry' &&
-                segments[1] == 'history'));
+    final touchesHistory =
+        (segments.isEmpty && ev.isPut) ||
+        (segments.length == 1 && segments.first == 'telemetry' && ev.isPut) ||
+        (segments.length >= 2 &&
+            segments[0] == 'telemetry' &&
+            segments[1] == 'history') ||
+        (segments.length == 1 &&
+            segments.first == 'telemetry' &&
+            ev.data is Map &&
+            (ev.data as Map).containsKey('history'));
     final isLatestTelemetryEvent =
         _pathTouchesLatestTelemetry(segments, ev.data, ev.isPatch);
     final isHeartbeatEvent = affectedKeys.contains('heartbeat');
@@ -276,8 +279,8 @@ class CloudDeviceRepository implements DeviceRepository {
         _snapshot = _snapshot.copyWith(meta: DeviceMeta.fromJson(metaMap));
       }
     }
-    if (rebuildAll || affectedKeys.contains('telemetry')) {
-      if (replaceHistory) {
+    if (rebuildAll || affectedKeys.contains('telemetry') || touchesHistory) {
+      if (touchesHistory) {
         _rebuildHistoryFromRaw();
       }
       if (isLatestTelemetryEvent) {
@@ -430,8 +433,8 @@ class CloudDeviceRepository implements DeviceRepository {
     int ttlMs = AppConfig.defaultCommandTtlMs,
     int priority = 0,
   }) async {
-    final session = authClient.currentSession;
     final token = await _getToken();
+    final session = authClient.currentSession;
     if (token == null || session == null) {
       return CommandAck(
         commandId: generateCommandId(),
@@ -476,12 +479,25 @@ class CloudDeviceRepository implements DeviceRepository {
       ),
     );
 
-    final putRes = await rtdbClient.putJson(
+    var activeToken = token;
+    var putRes = await rtdbClient.putJson(
       config: config,
       path: '$_base/commands/$commandId',
-      idToken: token,
+      idToken: activeToken,
       body: command.toCloudJson(),
     );
+    if (putRes case Err(:final failure) when failure.statusCode == 401) {
+      final refreshed = await _getToken(forceRefresh: true);
+      if (refreshed != null && refreshed.isNotEmpty) {
+        activeToken = refreshed;
+        putRes = await rtdbClient.putJson(
+          config: config,
+          path: '$_base/commands/$commandId',
+          idToken: activeToken,
+          body: command.toCloudJson(),
+        );
+      }
+    }
 
     if (putRes case Err(:final failure)) {
       final rej = CommandAck(
@@ -502,7 +518,7 @@ class CloudDeviceRepository implements DeviceRepository {
     }
 
     // Informational desiredState PATCH (device NEVER reconciles to it).
-    unawaited(_patchDesiredState(token, session.uid, command));
+    unawaited(_patchDesiredState(activeToken, session.uid, command));
 
     return ackFuture;
   }
@@ -527,8 +543,9 @@ class CloudDeviceRepository implements DeviceRepository {
               ? _snapshot.reportedState.stage1.speed
               : _snapshot.reportedState.stage4.speed;
           patch['stage$stage'] = {
-            if (command.params.containsKey('on'))
-              'on': asBool(command.params['on']),
+            'on': command.params.containsKey('on')
+                ? asBool(command.params['on'])
+                : _snapshot.reportedState.isStageOn(stage),
             if (isMotor)
               'speed': command.params.containsKey('speed')
                   ? asInt(command.params['speed'])

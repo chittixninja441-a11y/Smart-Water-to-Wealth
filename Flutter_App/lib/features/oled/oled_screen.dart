@@ -8,6 +8,7 @@ import '../../core/config/app_config.dart';
 import '../../core/constants/protocol_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
+import '../../domain/models/command_ack.dart';
 import '../../domain/models/connection_status.dart';
 import '../../domain/models/device_snapshot.dart';
 import '../../domain/models/display_state.dart';
@@ -153,7 +154,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
 
   Future<void> _sendDisplay() async {
     final text = _textCtrl.text;
-    if (_selectedMode != DisplayMode.team &&
+    if (_selectedMode == DisplayMode.custom &&
         !isValidOledText(text, maxLength: AppConfig.oledMaxTextLength)) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
@@ -186,8 +187,13 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     if (!_initialized && display.revision > 0) {
       _initialized = true;
       _selectedMode = display.mode;
-      _textCtrl.text = display.text;
       _durationS = display.durationS.toDouble().clamp(0, 3600);
+      final initialText = display.text;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _textCtrl.text != initialText) {
+          _textCtrl.text = initialText;
+        }
+      });
     }
 
     final textValid =
@@ -501,7 +507,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     required bool textValid,
     required List<String> teamMembers,
     required bool teamVisibleOnOled,
-    required dynamic ack,
+    required CommandAck? ack,
   }) {
     final durationOptions = const [
       (0, 'Permanent'),
@@ -748,7 +754,11 @@ class _OledScreenState extends ConsumerState<OledScreen> {
 
   Widget _buildOutputsSection(BuildContext context, DeviceSnapshot snap) {
     final rep = snap.reportedState;
-    final gasFault = snap.telemetry?.gas.isFault == true;
+    final gasFault =
+        snap.telemetry?.gas.isFault == true ||
+        snap.activeAlerts.any(
+          (a) => a.active && a.type == 'GAS_SENSOR_FAULT',
+        );
     return SectionCard(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -1260,6 +1270,11 @@ class OledPreviewWidget extends StatelessWidget {
         ? 'ONLINE'
         : (snapshot.connectionStatus.isLive ? 'LOCAL' : 'WAIT');
     final heap = tel?.heap ?? 0;
+    final fwLabel = snapshot.meta?.fwVersion.isNotEmpty == true
+        ? snapshot.meta!.fwVersion
+        : (snapshot.heartbeat?.fw.isNotEmpty == true
+              ? snapshot.heartbeat!.fw
+              : appVersion);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1269,7 +1284,7 @@ class OledPreviewWidget extends StatelessWidget {
         Text('IP: $ipStr', style: const TextStyle(fontSize: 10.5)),
         Text('WiFi: $wifiStr  RSSI:$rssi', style: const TextStyle(fontSize: 10.5)),
         Text('Cloud: $cloudStr', style: const TextStyle(fontSize: 10.5)),
-        Text('Heap:${heap}B  v$appVersion', style: const TextStyle(fontSize: 9.5)),
+        Text('Heap:${heap}B  v$fwLabel', style: const TextStyle(fontSize: 9.5)),
       ],
     );
   }

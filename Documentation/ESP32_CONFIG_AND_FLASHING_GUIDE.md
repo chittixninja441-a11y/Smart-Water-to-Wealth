@@ -12,8 +12,8 @@
 | `RELAY_GPIO_ACTIVE_HIGH` | `1` | Matches 2N2222A NPN open-collector inversion (active-LOW 5 V relay module) |
 | `BUZZER_GPIO_ACTIVE_HIGH` | `1` | Matches 2N2222A NPN open-collector inversion (active-LOW 5 V buzzer module) |
 | `MQ2_DIVIDER_RATIO` | `2.0` | Matches 10 kΩ / 10 kΩ voltage divider (`max 2.5 V` at GPIO35). Set `3.0` only if keeping 10 kΩ / 5 kΩ |
-| `DEFAULT_DEVICE_PIN` | `"246810"` | **Change immediately after first boot** via Serial `pin <6-8 digits>` or `POST /api/pin` |
-| `DEFAULT_SOFTAP_PASS` | `"ChangeMe-12345"` | **Change immediately** for exhibition security |
+| `DEFAULT_DEVICE_PIN` | `<YOUR_6_TO_8_DIGIT_PIN>` | **Change immediately after first boot** via Serial `pin <6-8 digits>` or `POST /api/pin` |
+| `DEFAULT_SOFTAP_PASS` | `<YOUR_SOFTAP_PASSWORD>` | **Change immediately** for exhibition security |
 
 TLS verification uses bundled Google Trust Services roots (`ESP32_Firmware/include/root_ca.h`); **`setInsecure()` is never used**.
 
@@ -25,9 +25,9 @@ Edit [`ESP32_Firmware/include/secrets.h`](../ESP32_Firmware/include/secrets.h) (
 #define DEFAULT_WIFI_SSID    "YourExhibitionWiFi"
 #define DEFAULT_WIFI_PASS    "YourWiFiPassword"
 #define DEFAULT_SOFTAP_PASS  "YourStrongApPassword"
-#define DEFAULT_DEVICE_PIN   "684219"  // 6-8 digits, not default
+#define DEFAULT_DEVICE_PIN   "<YOUR_6_TO_8_DIGIT_PIN>"  // 6-8 digits, not default
 
-#define DEFAULT_FB_API_KEY   "AIzaSyAO8UHlUND7ORsXIPkdvuYaX04Yf_taRdQ"
+#define DEFAULT_FB_API_KEY   "<YOUR_FIREBASE_API_KEY>"
 #define DEFAULT_FB_DB_URL    "https://smart-waste-to-wealth-default-rtdb.firebaseio.com"
 #define DEFAULT_FB_EMAIL     "your-esp32-device-email"
 #define DEFAULT_FB_PASS      "your-esp32-device-password"

@@ -73,9 +73,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _ipCtrl.text = prefs.lastManualIp;
   }
 
-  void _syncDeviceSettings(DeviceSettings s) {
+  void _syncDeviceSettings(DeviceSettings s, {required bool isLive}) {
     if (_loadedDeviceSettings) return;
-    _loadedDeviceSettings = true;
+    if (isLive) _loadedDeviceSettings = true;
     _gasThrCtrl.text = '${s.gasThresholdRaw}';
     _tempThrCtrl.text = s.tempThresholdC.toStringAsFixed(1);
     _intervalCtrl.text = '${s.telemetryIntervalMs}';
@@ -155,16 +155,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     DeviceSettings current,
     bool isAdmin,
   ) async {
+    final gasThr = int.tryParse(_gasThrCtrl.text.trim());
+    final tempThr = double.tryParse(_tempThrCtrl.text.trim());
+    final intervalMs = int.tryParse(_intervalCtrl.text.trim());
+    final failsafeS = int.tryParse(_failsafeCtrl.text.trim());
+    if (gasThr == null ||
+        tempThr == null ||
+        intervalMs == null ||
+        failsafeS == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Enter valid numbers in all threshold fields.'),
+          backgroundColor: AppColors.emergency,
+        ),
+      );
+      return;
+    }
     final candidate = current.copyWith(
-      gasThresholdRaw:
-          int.tryParse(_gasThrCtrl.text.trim()) ?? current.gasThresholdRaw,
-      tempThresholdC:
-          double.tryParse(_tempThrCtrl.text.trim()) ?? current.tempThresholdC,
-      telemetryIntervalMs:
-          int.tryParse(_intervalCtrl.text.trim()) ??
-          current.telemetryIntervalMs,
-      failsafeTimeoutS:
-          int.tryParse(_failsafeCtrl.text.trim()) ?? current.failsafeTimeoutS,
+      gasThresholdRaw: gasThr,
+      tempThresholdC: tempThr,
+      telemetryIntervalMs: intervalMs,
+      failsafeTimeoutS: failsafeS,
     );
     final errors = candidate.validate(isAdmin: isAdmin);
     if (errors.isNotEmpty) {
@@ -238,12 +249,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     switch (res) {
       case Ok():
         if (!outputsOn) {
-          await ref.read(localLanClientProvider).reboot(paired);
-          messenger?.showSnackBar(
-            const SnackBar(
-              content: Text('Wi-Fi saved & ESP32 reboot requested.'),
-            ),
-          );
+          final rebootRes = await ref
+              .read(localLanClientProvider)
+              .reboot(paired);
+          if (!mounted) return;
+          switch (rebootRes) {
+            case Ok():
+              messenger?.showSnackBar(
+                const SnackBar(
+                  content: Text('Wi-Fi saved & ESP32 reboot requested.'),
+                ),
+              );
+            case Err(:final failure):
+              messenger?.showSnackBar(
+                SnackBar(
+                  content: Text('Wi-Fi saved, but reboot failed: ${failure.message}'),
+                  backgroundColor: AppColors.warning,
+                ),
+              );
+          }
         } else {
           messenger?.showSnackBar(
             const SnackBar(
@@ -278,14 +302,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
       return;
     }
+    final cloudEmail = _cloudEmailCtrl.text.trim();
+    final cloudPass = _cloudPassCtrl.text;
+    if (cloudEmail.isEmpty || cloudPass.isEmpty) {
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('Device Firebase email and password are required.'),
+          backgroundColor: AppColors.emergency,
+        ),
+      );
+      return;
+    }
     final res = await ref
         .read(localLanClientProvider)
         .setCloud(
           paired,
           apiKey: cfg.apiKey,
           databaseUrl: cfg.normalizedDatabaseUrl,
-          email: _cloudEmailCtrl.text.trim(),
-          password: _cloudPassCtrl.text,
+          email: cloudEmail,
+          password: cloudPass,
           deviceId: cfg.deviceId,
         );
     _cloudPassCtrl.clear();
@@ -319,9 +354,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ref.watch(appVersionProvider).value ?? AppConfig.appVersionFallback;
 
     if (snap.isLive) {
-      _syncDeviceSettings(snap.settings);
-    } else if (!_loadedDeviceSettings) {
-      _syncDeviceSettings(snap.settings);
+      _syncDeviceSettings(snap.settings, isLive: true);
+    } else if (!_loadedDeviceSettings && _gasThrCtrl.text.isEmpty) {
+      _syncDeviceSettings(snap.settings, isLive: false);
     }
 
     return ListView(

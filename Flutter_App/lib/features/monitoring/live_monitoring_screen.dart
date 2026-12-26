@@ -31,8 +31,18 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
     final history = snap.history;
     final tel = snap.telemetry;
     final settings = snap.settings;
-    final cutoff = DateTime.now().subtract(Duration(minutes: _windowMinutes));
+    final anchor = history.isNotEmpty &&
+            DateTime.now().difference(history.last.timestamp).abs() >
+                Duration(minutes: _windowMinutes)
+        ? history.last.timestamp
+        : DateTime.now();
+    final cutoff = anchor.subtract(Duration(minutes: _windowMinutes));
     final visible = history.where((s) => s.timestamp.isAfter(cutoff)).toList();
+    final gasAlertFault = snap.activeAlerts.any(
+      (a) => a.active && a.type == 'GAS_SENSOR_FAULT',
+    );
+    final gasFault = (tel?.gas.isFault ?? false) || gasAlertFault;
+    final gasWarmup = !gasFault && (tel?.gas.isWarmup ?? false);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -56,10 +66,10 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             color: AppColors.cyan,
             samples: visible,
             valueSelector: (s) => s.gasFault ? null : s.gasRaw,
-            isFault: tel?.gas.isFault ?? false,
-            faultLabel: tel?.gas.isWarmup == true
-                ? 'Sensor warming up (${tel!.gas.warmupLeftS}s)'
-                : 'No data / Sensor fault',
+            isFault: gasFault || gasWarmup,
+            faultLabel: gasFault
+                ? 'No data / Sensor fault'
+                : 'Sensor warming up (${tel?.gas.warmupLeftS ?? 0}s)',
             isLive: snap.isLive,
             height: chartHeight,
           ),
@@ -462,10 +472,14 @@ class _MetricChartCard extends StatelessWidget {
           Positioned(
             top: 4,
             left: 42,
-            child: StatusPill(
-              label: faultLabel,
-              color: AppColors.emergency,
-              compact: true,
+            right: 4,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: StatusPill(
+                label: faultLabel,
+                color: AppColors.emergency,
+                compact: true,
+              ),
             ),
           ),
       ],

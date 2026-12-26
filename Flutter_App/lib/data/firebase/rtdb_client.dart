@@ -136,6 +136,16 @@ class RtdbClient {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return const Ok(null);
       }
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        return Err(
+          AppFailure(
+            code: 'AUTH_ERROR',
+            message:
+                'Write denied by Firebase security rules (${res.statusCode}).',
+            statusCode: res.statusCode,
+          ),
+        );
+      }
       return Err(
         AppFailure(
           code: 'HTTP_${res.statusCode}',

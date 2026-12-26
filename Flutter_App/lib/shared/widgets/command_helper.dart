@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/config/app_config.dart';
 import '../../core/constants/protocol_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/command_ack.dart';
@@ -80,9 +81,8 @@ Future<CommandAck?> dispatchCommandWithFeedback(
     feedbackNotifier.setAck(ack);
   } catch (_) {}
 
-  final postMessenger =
-      (context.mounted ? ScaffoldMessenger.maybeOf(context) : null) ??
-      messenger;
+  if (!context.mounted) return ack;
+  final postMessenger = ScaffoldMessenger.maybeOf(context);
   if (postMessenger == null) return ack;
 
   postMessenger.removeCurrentSnackBar();
@@ -129,7 +129,7 @@ Future<void> triggerEmergencyStopFlow(
     ref,
     action: ProtocolActions.emergencyStop,
     params: {'reason': reason},
-    ttlMs: 20000,
+    ttlMs: AppConfig.emergencyCommandTtlMs,
     priority: 10,
   );
 }

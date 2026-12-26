@@ -3,68 +3,72 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 
 /// Shows confirmation dialog before dispatching `EMERGENCY_STOP`.
-Future<String?> showEmergencyStopConfirmDialog(BuildContext context) {
+Future<String?> showEmergencyStopConfirmDialog(BuildContext context) async {
   final controller = TextEditingController(text: 'Operator emergency stop');
-  return showDialog<String>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
-      title: const Row(
-        children: [
-          Icon(Icons.emergency_rounded, color: AppColors.emergency, size: 26),
-          SizedBox(width: 8),
-          Expanded(child: Text('Trigger Emergency Stop?')),
-        ],
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+  try {
+    return await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
           children: [
-            const Text(
-              'This sends a priority-10 EMERGENCY_STOP command to immediately shut down all ESP32 outputs and latch the emergency lock.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLength: 80,
-              decoration: const InputDecoration(
-                labelText: 'Reason (optional, ≤ 80 chars)',
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Reminder: Remote E-stop depends on connectivity and is NOT a substitute for the physical power cutoff switch.',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: AppColors.warning,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            Icon(Icons.emergency_rounded, color: AppColors.emergency, size: 26),
+            SizedBox(width: 8),
+            Expanded(child: Text('Trigger Emergency Stop?')),
           ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(null),
-          child: const Text('Cancel'),
-        ),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.emergency,
-            foregroundColor: Colors.white,
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This sends a priority-10 EMERGENCY_STOP command to immediately shut down all ESP32 outputs and latch the emergency lock.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLength: 80,
+                decoration: const InputDecoration(
+                  labelText: 'Reason (optional, ≤ 80 chars)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Reminder: Remote E-stop depends on connectivity and is NOT a substitute for the physical power cutoff switch.',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: AppColors.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
-          onPressed: () {
-            final reason = controller.text.trim();
-            Navigator.of(ctx)
-                .pop(reason.isEmpty ? 'Operator emergency stop' : reason);
-          },
-          icon: const Icon(Icons.stop_circle_rounded),
-          label: const Text('STOP ALL NOW'),
         ),
-      ],
-    ),
-  );
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(null),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.emergency,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              final reason = controller.text.trim();
+              Navigator.of(ctx)
+                  .pop(reason.isEmpty ? 'Operator emergency stop' : reason);
+            },
+            icon: const Icon(Icons.stop_circle_rounded),
+            label: const Text('STOP ALL NOW'),
+          ),
+        ],
+      ),
+    );
+  } finally {
+    controller.dispose();
+  }
 }
 
 /// Shows rearm dialog requiring the user to literally type `RESET`.

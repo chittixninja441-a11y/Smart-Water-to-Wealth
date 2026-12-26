@@ -258,13 +258,12 @@ class _AppShellState extends ConsumerState<AppShell> {
         final extendRail = constraints.maxWidth >= 1060;
         final isShort = constraints.maxHeight < 430;
         final compactBar = constraints.maxWidth < 420;
-        final largeText = MediaQuery.textScalerOf(context).scale(14) > 16.5;
 
         final topBar = AppBar(
           toolbarHeight: isShort ? 44 : 56,
           title: Row(
             children: [
-              if (!useRail && !(compactBar && largeText)) ...[
+              if (!useRail && !compactBar) ...[
                 Container(
                   width: isShort ? 26 : 32,
                   height: isShort ? 26 : 32,
@@ -356,7 +355,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         : const Icon(Icons.emergency_rounded, size: 16),
                     label: Text(
                       estopBusy
-                          ? 'Sending...'
+                          ? (compactBar ? '…' : 'Sending...')
                           : (compactBar ? 'STOP' : 'E-STOP'),
                       style: const TextStyle(
                         fontSize: 11.5,

@@ -36,45 +36,52 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _openResetPassword() async {
     final emailCtrl = TextEditingController(text: _emailCtrl.text.trim());
-    final sent = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset Password'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Enter your Firebase account email to receive a password reset link.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Email address',
-                  prefixIcon: Icon(Icons.email_outlined),
+    bool? sent;
+    String emailValue = '';
+    try {
+      sent = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reset Password'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Enter your Firebase account email to receive a password reset link.',
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Email address',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Send Reset Link'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Send Reset Link'),
-          ),
-        ],
-      ),
-    );
+      );
+      emailValue = emailCtrl.text.trim();
+    } finally {
+      emailCtrl.dispose();
+    }
     if (sent != true || !mounted) return;
     final res = await ref
         .read(authControllerProvider.notifier)
-        .resetPassword(emailCtrl.text.trim());
+        .resetPassword(emailValue);
     if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     switch (res) {
@@ -99,20 +106,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final deviceIdCtrl = TextEditingController(text: current.deviceId);
     String? error;
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocalState) => AlertDialog(
-          title: const Text('Configure Firebase'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Enter your Firebase project REST credentials (stored locally on this device).',
-                  style: TextStyle(fontSize: 12),
-                ),
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocalState) => AlertDialog(
+            title: const Text('Configure Firebase'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Enter your Firebase project REST credentials (stored locally on this device).',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: apiKeyCtrl,
@@ -179,7 +187,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ],
         ),
       ),
-    );
+      );
+    } finally {
+      apiKeyCtrl.dispose();
+      dbUrlCtrl.dispose();
+      deviceIdCtrl.dispose();
+    }
   }
 
   @override
