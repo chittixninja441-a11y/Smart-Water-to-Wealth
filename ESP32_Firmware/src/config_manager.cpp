@@ -23,9 +23,32 @@ void ConfigManager::begin() {
   xSemaphoreGive(mutex_);
 }
 
+void ConfigManager::loadCompileDefaultsLocked() {
+  copyStr(wifi_.ssid, sizeof(wifi_.ssid), DEFAULT_WIFI_SSID);
+  copyStr(wifi_.password, sizeof(wifi_.password), DEFAULT_WIFI_PASS);
+
+  copyStr(cloud_.apiKey, sizeof(cloud_.apiKey), DEFAULT_FB_API_KEY);
+  copyStr(cloud_.databaseUrl, sizeof(cloud_.databaseUrl), DEFAULT_FB_DB_URL);
+  size_t urlLen = strlen(cloud_.databaseUrl);
+  while (urlLen > 0 && cloud_.databaseUrl[urlLen - 1] == '/') {
+    cloud_.databaseUrl[--urlLen] = '\0';
+  }
+  copyStr(cloud_.email, sizeof(cloud_.email), DEFAULT_FB_EMAIL);
+  copyStr(cloud_.password, sizeof(cloud_.password), DEFAULT_FB_PASS);
+  copyStr(cloud_.deviceId, sizeof(cloud_.deviceId), FW_DEFAULT_DEVICE_ID);
+
+  copyStr(softApPass_, sizeof(softApPass_), DEFAULT_SOFTAP_PASS);
+  clampAllSettings(settings_, HW_POWER_BUDGET_VERIFIED != 0);
+  display_.mode = DisplayMode::AUTO;
+  copyStr(display_.text, sizeof(display_.text), "Welcome to LCIT");
+  display_.durationS = 0;
+  display_.driver = OledDriver::SH1106;
+}
+
 void ConfigManager::loadLocked() {
   Preferences prefs;
   if (!prefs.begin(kNvsNs, true)) {
+    loadCompileDefaultsLocked();
     return;
   }
   copyStr(wifi_.ssid, sizeof(wifi_.ssid),

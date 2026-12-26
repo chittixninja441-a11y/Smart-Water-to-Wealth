@@ -1,6 +1,7 @@
 #pragma once
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdint.h>
@@ -16,12 +17,15 @@ class CloudManager {
  public:
   void begin(ConfigManager& cfg, SharedState& shared, CommandProcessor& cmdProc,
              WifiManager& wifi, const char* resetReason, bool safeMode);
+  // Thread-safe: call from Core 1 after updating Firebase credentials at runtime.
+  void resetSession();
 
   CloudState state() const { return state_; }
 
  private:
   static void taskTrampoline(void* arg);
   void taskLoop();
+  void applyPendingSessionReset();
   void setState(CloudState st);
   void resetTlsSocket();
   void recordNetSuccess();
@@ -63,6 +67,7 @@ class CloudManager {
   const char* resetReason_ = "UNKNOWN";
   bool safeMode_ = false;
   TaskHandle_t task_ = nullptr;
+  std::atomic<bool> sessionResetRequested_{false};
 
   WiFiClientSecure tls_;
   HTTPClient http_;

@@ -516,7 +516,7 @@ void CommandProcessor::executeLocalSync(
                cmd.sender, reported, settings, display, motors, relays, buzzer,
                oled, safety, cfg, shared);
   outAck = res.ack;
-  if (outAck.mirrorToCloud) {
+  if (outAck.mirrorToCloud && isValidCommandId(outAck.commandId)) {
     shared.pushAckMirror(outAck);
   }
 }

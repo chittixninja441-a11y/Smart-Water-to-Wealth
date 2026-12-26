@@ -692,7 +692,10 @@ SafetyEvents SafetyLogic::evaluate(bool gasAlarm, bool tempAlarm, bool gasFault,
       !failsafeActive_) {
     const uint32_t timeoutMs =
         static_cast<uint32_t>(settings.failsafeTimeoutS) * 1000u;
-    if (static_cast<uint32_t>(nowMonoMs - lastCommMonoMs_) >= timeoutMs) {
+    const int32_t elapsedSigned =
+        static_cast<int32_t>(nowMonoMs - lastCommMonoMs_);
+    if (elapsedSigned >= 0 &&
+        static_cast<uint32_t>(elapsedSigned) >= timeoutMs) {
       failsafeActive_ = true;
       ev.failsafeTriggered = true;
       if (settings.failsafeAction == FailsafeAction::MOTORS_OFF) {
@@ -1248,20 +1251,29 @@ CommandExecResult CommandCore::process(const CommandInput& cmd,
     const bool inc1 = caps_.stage1Verified;
     const bool inc3 = caps_.stage3Verified;
     const bool inc5 = caps_.stage5Verified;
+    const bool powerBlocked1 =
+        inc1 && reported.stage4On && !simultaneousAllowed(settings);
+    const bool effectiveInc1 = inc1 && !powerBlocked1;
     const bool powerBlocked4 =
-        caps_.stage4Verified && inc1 && !simultaneousAllowed(settings);
-    const bool inc4 = caps_.stage4Verified && !powerBlocked4;
+        caps_.stage4Verified && effectiveInc1 && !simultaneousAllowed(settings);
+    const bool inc4 = caps_.stage4Verified && !powerBlocked4 &&
+                      !(reported.stage4On && powerBlocked1);
     const bool anyHwSkipped = !caps_.stage1Verified || !caps_.stage3Verified ||
                               !caps_.stage4Verified || !caps_.stage5Verified;
 
     fx.startAllStaggered = true;
-    fx.staggerIncludeStage1 = inc1;
+    fx.staggerIncludeStage1 = effectiveInc1;
     fx.staggerIncludeStage3 = inc3;
     fx.staggerIncludeStage4 = inc4;
     fx.staggerIncludeStage5 = inc5;
     fx.stateChanged = true;
 
-    if (powerBlocked4) {
+    if (powerBlocked1) {
+      ack.status = CommandStatus::PARTIAL;
+      ack.error = CommandError::POWER_BUDGET_UNVERIFIED;
+      copyStr(ack.result, sizeof(ack.result),
+              "staggered start; stage1 skipped (stage4 ON, power budget unverified)");
+    } else if (powerBlocked4) {
       ack.status = CommandStatus::PARTIAL;
       ack.error = CommandError::POWER_BUDGET_UNVERIFIED;
       copyStr(ack.result, sizeof(ack.result),

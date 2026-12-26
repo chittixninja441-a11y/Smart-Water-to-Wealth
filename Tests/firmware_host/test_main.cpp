@@ -362,11 +362,28 @@ void testAllOnPowerBudget() {
                          rep, set, disp, safety, false, false);
   EXPECT_EQ_INT(static_cast<int>(r2.ack.error), static_cast<int>(CommandError::POWER_BUDGET_UNVERIFIED), "s4 blocked while s1 on");
 
+  // Running Stage 4 blocks Stage 1 during ALL_ON (never energize both motors)
+  rep.stage1On = false;
+  rep.stage4On = true;
+  auto allOnS4 = makeCmd("c1766500001000-00000004", "cloud", "uid1",
+                         CommandAction::ALL_ON, boot + 1300, 15000, 1300);
+  auto rS4 = core.process(allOnS4, makeTime(true, boot, boot + 1300, 1300),
+                          rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rS4.ack.status), static_cast<int>(CommandStatus::PARTIAL),
+                "ALL_ON partial when stage4 ON");
+  EXPECT_EQ_INT(static_cast<int>(rS4.ack.error),
+                static_cast<int>(CommandError::POWER_BUDGET_UNVERIFIED),
+                "power budget error when stage4 ON");
+  EXPECT_TRUE(!rS4.effects.staggerIncludeStage1 && !rS4.effects.staggerIncludeStage4 &&
+                  rS4.effects.staggerIncludeStage3 && rS4.effects.staggerIncludeStage5,
+              "stage1 skipped and stage4 untouched when stage4 already ON");
+
   // When both compile flag & runtime flag are true, ALL_ON is EXECUTED with Stage 4
   caps.powerBudgetVerified = true;
   core.setCapabilities(caps);
   set.allowSimultaneousMotors = true;
   rep.stage1On = false;
+  rep.stage4On = false;
   auto allOn2 = makeCmd("c1766500001000-00000003", "cloud", "uid1",
                         CommandAction::ALL_ON, boot + 1500, 15000, 1500);
   auto r3 = core.process(allOn2, makeTime(true, boot, boot + 1500, 1500),
@@ -456,6 +473,25 @@ void testFailsafe() {
   auto e4 = safety.evaluate(false, false, false, false, 66000, 0, set);
   EXPECT_TRUE(e4.failsafeTriggered && e4.triggerShutdownMotors && !e4.triggerShutdownAll,
               "MOTORS_OFF failsafe triggered");
+
+  // Cross-core skew: lastCommMonoMs slightly ahead of nowMonoMs must NOT underflow
+  SafetyLogic skewSafety;
+  skewSafety.reset();
+  set.failsafeAction = FailsafeAction::ALL_OFF;
+  skewSafety.markCloudActivity(1005);
+  auto eSkew = skewSafety.evaluate(false, false, false, false, 1000, 0, set);
+  EXPECT_TRUE(!eSkew.failsafeTriggered && !skewSafety.isFailsafeActive(),
+              "cross-core timestamp skew does not trigger false failsafe");
+
+  // 32-bit millis() wraparound works accurately
+  SafetyLogic wrapSafety;
+  wrapSafety.reset();
+  wrapSafety.markCloudActivity(0xFFFFFF00u);
+  auto eWrapOk = wrapSafety.evaluate(false, false, false, false, 100u, 0, set);
+  EXPECT_TRUE(!eWrapOk.failsafeTriggered, "wraparound short elapsed stays healthy");
+  auto eWrapTo = wrapSafety.evaluate(false, false, false, false, 30000u, 0, set);
+  EXPECT_TRUE(eWrapTo.failsafeTriggered && eWrapTo.triggerShutdownAll,
+              "wraparound >=30s triggers failsafe");
 
   pass("failsafe_trigger_and_recovery");
 }

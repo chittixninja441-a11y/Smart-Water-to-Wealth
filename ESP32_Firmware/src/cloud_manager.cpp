@@ -230,6 +230,50 @@ void CloudManager::setState(CloudState st) {
   }
 }
 
+void CloudManager::resetSession() {
+  sessionResetRequested_.store(true, std::memory_order_release);
+}
+
+void CloudManager::applyPendingSessionReset() {
+  if (!sessionResetRequested_.exchange(false, std::memory_order_acq_rel)) {
+    return;
+  }
+  resetTlsSocket();
+  idToken_ = "";
+  refreshToken_ = "";
+  tokenObtainedMs_ = 0;
+  tokenExpiresMs_ = 0;
+  lastAuthRefreshMs_ = 0;
+  tokenRefreshNeeded_ = false;
+  bootstrapped_ = false;
+  staleCommandsCleared_ = false;
+  metaBootAtSynced_ = false;
+  netRetry_.reset();
+  nextNetAttemptMs_ = 0;
+  nextHeapAttemptMs_ = 0;
+  authBackoffMs_ = 5000u;
+  nextAuthAttemptMs_ = 0;
+  permDeniedPollUntilMs_ = 0;
+  permDeniedDirtyUntilMs_ = 0;
+  ntpWaitStartMs_ = 0;
+  lastTransportFail_ = false;
+  lastHeapDeferred_ = false;
+  lastPermDenied_ = false;
+  lastServerTransientFail_ = false;
+  lastAuthError_ = HttpAuthErrorKind::NONE;
+  inFlightCount_ = 0;
+  ackRingHead_ = 0;
+  ackRingCount_ = 0;
+  historyPending_ = false;
+  pendingHistoryPublishSeq_ = 0;
+  for (size_t i = 0; i < 6; ++i) {
+    retryAcks_[i] = PendingAckRetry{};
+  }
+  setState(cfg_ && cfg_->hasCloudConfig() ? CloudState::CONNECTING
+                                          : CloudState::DISCONNECTED);
+  Serial.println("[CLOUD] Credentials updated; session reset");
+}
+
 void CloudManager::resetTlsSocket() {
   http_.end();
   tls_.stop();
@@ -747,6 +791,7 @@ bool CloudManager::pollCommands(const CloudCredentials& creds,
 }
 
 void CloudManager::recordAckId(const char* cmdId) {
+  if (!cmdId || !isValidCommandId(cmdId)) return;
   copyStr(ackRing_[ackRingHead_], 32, cmdId);
   ackRingHead_ = static_cast<uint8_t>((ackRingHead_ + 1) % 32);
   if (ackRingCount_ < 32) {
@@ -761,7 +806,7 @@ bool CloudManager::pruneOneAck(const CloudCredentials& creds) {
   char oldId[32];
   copyStr(oldId, sizeof(oldId), ackRing_[oldestIdx]);
   ackRingCount_--;
-  if (!oldId[0]) return false;
+  if (!oldId[0] || !isValidCommandId(oldId)) return false;
 
   String delUrl = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
                   "/acknowledgements/" + oldId + ".json?auth=" + idToken_;
@@ -778,6 +823,10 @@ bool CloudManager::processAcks(const CloudCredentials& creds, uint8_t maxAcks,
   String base = String(creds.databaseUrl) + "/devices/" + creds.deviceId;
 
   auto uploadAck = [&](const CommandAck& ack) -> bool {
+    if (!isValidCommandId(ack.commandId)) {
+      Serial.println("[CLOUD] Skipping ACK with invalid commandId");
+      return true;
+    }
     JsonDocument doc;
     writeAckJson(ack, doc.to<JsonObject>());
     String body;
@@ -869,18 +918,18 @@ bool CloudManager::pushUrgentDirtyNodes(const CloudCredentials& creds,
   CloudDirtyFlags df = shared_->consumeDirtyFlags();
 
   // Put back non-urgent flags immediately; only send reportedState & emergency here.
-  if (df.settings) shared_->markSettingsDirty();
-  if (df.display) shared_->markDisplayDirty();
+  if (df.settings) shared_->requeueSettingsDirty();
+  if (df.display) shared_->requeueDisplayDirty();
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
-    if (df.alerts[i]) shared_->markAlertDirty(static_cast<AlertType>(i));
+    if (df.alerts[i]) shared_->requeueAlertDirty(static_cast<AlertType>(i));
   }
 
   if (!df.reported && !df.emergency) return true;
 
   if (permDeniedDirtyUntilMs_ != 0 &&
       static_cast<int32_t>(millis() - permDeniedDirtyUntilMs_) < 0) {
-    if (df.reported) shared_->markReportedDirty();
-    if (df.emergency) shared_->markEmergencyDirty();
+    if (df.reported) shared_->requeueReportedDirty();
+    if (df.emergency) shared_->requeueEmergencyDirty();
     return true;
   }
 
@@ -908,8 +957,8 @@ bool CloudManager::pushUrgentDirtyNodes(const CloudCredentials& creds,
     JsonDocument doc;
     writeEmergencyJson(snap.emergency, doc.to<JsonObject>());
     if (!sendUrgent("/emergency.json", doc)) {
-      shared_->markEmergencyDirty();
-      if (df.reported) shared_->markReportedDirty();
+      shared_->requeueEmergencyDirty();
+      if (df.reported) shared_->requeueReportedDirty();
       return false;
     }
   }
@@ -917,7 +966,7 @@ bool CloudManager::pushUrgentDirtyNodes(const CloudCredentials& creds,
     JsonDocument doc;
     writeReportedJson(snap.reported, doc.to<JsonObject>());
     if (!sendUrgent("/reportedState.json", doc)) {
-      shared_->markReportedDirty();
+      shared_->requeueReportedDirty();
       return false;
     }
   }
@@ -935,8 +984,8 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
 
   CloudDirtyFlags df = shared_->consumeDirtyFlags();
   // Always keep urgent flags intact for pushUrgentDirtyNodes.
-  if (df.reported) shared_->markReportedDirty();
-  if (df.emergency) shared_->markEmergencyDirty();
+  if (df.reported) shared_->requeueReportedDirty();
+  if (df.emergency) shared_->requeueEmergencyDirty();
 
   String base = String(creds.databaseUrl) + "/devices/" + creds.deviceId;
   int code = -1;
@@ -944,11 +993,11 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
 
   auto restoreRemaining = [&](bool keepSettings, bool keepDisplay,
                               size_t skipAlertIdx) {
-    if (keepSettings && df.settings) shared_->markSettingsDirty();
-    if (keepDisplay && df.display) shared_->markDisplayDirty();
+    if (keepSettings && df.settings) shared_->requeueSettingsDirty();
+    if (keepDisplay && df.display) shared_->requeueDisplayDirty();
     for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
       if (i != skipAlertIdx && df.alerts[i]) {
-        shared_->markAlertDirty(static_cast<AlertType>(i));
+        shared_->requeueAlertDirty(static_cast<AlertType>(i));
       }
     }
   };
@@ -972,7 +1021,7 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
     JsonDocument doc;
     writeSettingsJson(snap.settings, doc.to<JsonObject>());
     if (!sendBg("/settings.json", doc)) {
-      shared_->markSettingsDirty();
+      shared_->requeueSettingsDirty();
       return false;
     }
     return true;
@@ -983,7 +1032,7 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
     JsonDocument doc;
     writeDisplayJson(snap.display, doc.to<JsonObject>());
     if (!sendBg("/display.json", doc)) {
-      shared_->markDisplayDirty();
+      shared_->requeueDisplayDirty();
       return false;
     }
     return true;
@@ -998,7 +1047,7 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
     snprintf(path, sizeof(path), "/alerts/active/%s.json",
              toString(static_cast<AlertType>(i)));
     if (!sendBg(path, doc)) {
-      shared_->markAlertDirty(static_cast<AlertType>(i));
+      shared_->requeueAlertDirty(static_cast<AlertType>(i));
       return false;
     }
     return true;
@@ -1134,6 +1183,7 @@ void CloudManager::taskLoop() {
 
   for (;;) {
     esp_task_wdt_reset();
+    applyPendingSessionReset();
     const uint32_t nowMs = millis();
 
     SystemSettings settings = cfg_->settings();

@@ -48,6 +48,13 @@ class SharedState {
   void markEmergencyDirty();
   void markAlertDirty(AlertType type);
   void markAllCloudNodesDirty();
+  bool hasStagedDirty() const;
+  // Core-0 retry helpers: re-queue already-committed dirty flags directly.
+  void requeueReportedDirty();
+  void requeueSettingsDirty();
+  void requeueDisplayDirty();
+  void requeueEmergencyDirty();
+  void requeueAlertDirty(AlertType type);
   CloudDirtyFlags consumeDirtyFlags();
 
   void pushAlertLogEvent(const AlertRecord& rec);
@@ -65,6 +72,8 @@ class SharedState {
   bool hasCloudActivity_ = false;
   uint32_t lastCloudOkMonoMs_ = 0;
   CloudDirtyFlags dirty_;
+  CloudDirtyFlags stagedDirty_;
+  bool hasStagedDirty_ = false;
 
   static constexpr size_t kAlertQueueCap = 24;
   AlertLogEvent alertLogQ_[kAlertQueueCap]{};

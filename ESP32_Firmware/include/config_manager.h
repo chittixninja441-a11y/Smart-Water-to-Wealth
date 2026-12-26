@@ -68,6 +68,7 @@ class ConfigManager {
 
  private:
   void loadLocked();
+  void loadCompileDefaultsLocked();
   void savePairingsLocked();
   void saveCountersOnlyLocked();
   void ensureDefaultsLocked();

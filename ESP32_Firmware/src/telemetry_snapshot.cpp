@@ -14,6 +14,17 @@ void SharedState::publish(const TelemetrySnapshot& snap) {
   snap_ = snap;
   snap_.net.cloudState = cloudState_;
   snap_.net.cloud = cloudOnline_;
+  if (hasStagedDirty_) {
+    if (stagedDirty_.reported) dirty_.reported = true;
+    if (stagedDirty_.settings) dirty_.settings = true;
+    if (stagedDirty_.display) dirty_.display = true;
+    if (stagedDirty_.emergency) dirty_.emergency = true;
+    for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
+      if (stagedDirty_.alerts[i]) dirty_.alerts[i] = true;
+    }
+    stagedDirty_ = CloudDirtyFlags{};
+    hasStagedDirty_ = false;
+  }
   xSemaphoreGive(mutex_);
 }
 
@@ -96,28 +107,32 @@ bool SharedState::consumeCloudActivity(uint32_t& outMonoMs) {
 void SharedState::markReportedDirty() {
   if (!mutex_) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
-  dirty_.reported = true;
+  stagedDirty_.reported = true;
+  hasStagedDirty_ = true;
   xSemaphoreGive(mutex_);
 }
 
 void SharedState::markSettingsDirty() {
   if (!mutex_) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
-  dirty_.settings = true;
+  stagedDirty_.settings = true;
+  hasStagedDirty_ = true;
   xSemaphoreGive(mutex_);
 }
 
 void SharedState::markDisplayDirty() {
   if (!mutex_) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
-  dirty_.display = true;
+  stagedDirty_.display = true;
+  hasStagedDirty_ = true;
   xSemaphoreGive(mutex_);
 }
 
 void SharedState::markEmergencyDirty() {
   if (!mutex_) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
-  dirty_.emergency = true;
+  stagedDirty_.emergency = true;
+  hasStagedDirty_ = true;
   xSemaphoreGive(mutex_);
 }
 
@@ -126,7 +141,8 @@ void SharedState::markAlertDirty(AlertType type) {
   const size_t idx = static_cast<size_t>(type);
   if (idx >= static_cast<size_t>(AlertType::COUNT)) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
-  dirty_.alerts[idx] = true;
+  stagedDirty_.alerts[idx] = true;
+  hasStagedDirty_ = true;
   xSemaphoreGive(mutex_);
 }
 
@@ -140,6 +156,51 @@ void SharedState::markAllCloudNodesDirty() {
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
     dirty_.alerts[i] = true;
   }
+  xSemaphoreGive(mutex_);
+}
+
+bool SharedState::hasStagedDirty() const {
+  if (!mutex_) return false;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  const bool pending = hasStagedDirty_;
+  xSemaphoreGive(mutex_);
+  return pending;
+}
+
+void SharedState::requeueReportedDirty() {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  dirty_.reported = true;
+  xSemaphoreGive(mutex_);
+}
+
+void SharedState::requeueSettingsDirty() {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  dirty_.settings = true;
+  xSemaphoreGive(mutex_);
+}
+
+void SharedState::requeueDisplayDirty() {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  dirty_.display = true;
+  xSemaphoreGive(mutex_);
+}
+
+void SharedState::requeueEmergencyDirty() {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  dirty_.emergency = true;
+  xSemaphoreGive(mutex_);
+}
+
+void SharedState::requeueAlertDirty(AlertType type) {
+  if (!mutex_) return;
+  const size_t idx = static_cast<size_t>(type);
+  if (idx >= static_cast<size_t>(AlertType::COUNT)) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  dirty_.alerts[idx] = true;
   xSemaphoreGive(mutex_);
 }
 

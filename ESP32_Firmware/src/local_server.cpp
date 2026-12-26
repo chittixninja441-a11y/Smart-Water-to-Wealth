@@ -483,6 +483,9 @@ void LocalServer::onCommand() {
                                   *deps_.buzzer, *deps_.oled, *deps_.safety,
                                   *deps_.cfg, *deps_.wifi, *deps_.shared,
                                   *deps_.gasAlarm, *deps_.tempAlarm);
+  if (deps_.onStateMutated && deps_.shared->hasStagedDirty()) {
+    deps_.onStateMutated(millis());
+  }
 
   JsonDocument ackDoc;
   writeAckJson(ack, ackDoc.to<JsonObject>());
@@ -530,6 +533,9 @@ void LocalServer::onCloud() {
     return;
   }
   deps_.cmdProc->setDeviceId(devId);
+  if (deps_.onCloudConfigChanged) {
+    deps_.onCloudConfigChanged();
+  }
   sendJson(200, "{\"ok\":true}");
 }
 

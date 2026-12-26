@@ -30,6 +30,8 @@ struct LocalServerDeps {
   DisplayState* display = nullptr;
   bool* gasAlarm = nullptr;
   bool* tempAlarm = nullptr;
+  void (*onStateMutated)(uint32_t nowMonoMs) = nullptr;
+  void (*onCloudConfigChanged)() = nullptr;
 };
 
 class LocalServer {

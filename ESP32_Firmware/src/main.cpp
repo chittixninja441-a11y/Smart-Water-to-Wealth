@@ -238,7 +238,8 @@ void handleSerialCommand(char* line) {
     }
     if (gConfig.setCloud(argv[1], argv[2], argv[3], argv[4], argv[5])) {
       gCmdProc.setDeviceId(argv[5]);
-      Serial.printf("[CLI] Saved Firebase config for deviceId '%s'\n", argv[5]);
+      gCloud.resetSession();
+      Serial.printf("[CLI] Saved Firebase config for deviceId '%s' (cloud session reset)\n", argv[5]);
     } else {
       Serial.println("[CLI] Invalid cloud config (https:// URL and valid deviceId required)");
     }
@@ -380,6 +381,8 @@ void setup() {
   deps.display = &gDisplay;
   deps.gasAlarm = &gGasAlarm;
   deps.tempAlarm = &gTempAlarm;
+  deps.onStateMutated = [](uint32_t tsMs) { publishSnapshotNow(tsMs); };
+  deps.onCloudConfigChanged = []() { gCloud.resetSession(); };
   gLocal.begin(deps);
 
   // Print SoftAP default reminder once (never print PIN or Wi-Fi password)
@@ -403,6 +406,11 @@ void loop() {
   // Feed cloud activity into SafetyLogic failsafe monitor on core 1
   uint32_t cloudOkMs = 0;
   if (gShared.consumeCloudActivity(cloudOkMs)) {
+    const uint32_t actNowMs = millis();
+    // Clamp cross-core timestamp if Core 0 stamped slightly ahead of actNowMs.
+    if (static_cast<int32_t>(actNowMs - cloudOkMs) < 0) {
+      cloudOkMs = actNowMs;
+    }
     gSafety.logic().markCloudActivity(cloudOkMs);
   }
 
@@ -512,10 +520,13 @@ void loop() {
   gWifi.update(nowMs, gSettings.connectionMode, gConfig.wifi());
   gLocal.update(nowMs);
 
-  // Publish shared snapshot periodically (and update OLED <= 3.3 Hz)
-  if (static_cast<uint32_t>(nowMs - gLastSnapshotMs) >= 250u) {
-    gLastSnapshotMs = nowMs;
-    publishSnapshotNow(nowMs);
+  // Publish shared snapshot periodically or immediately whenever state mutated
+  // so staged dirty flags never expose a stale pre-change snapshot to Core 0.
+  if (gShared.hasStagedDirty() ||
+      static_cast<uint32_t>(nowMs - gLastSnapshotMs) >= 250u) {
+    const uint32_t pubMs = millis();
+    gLastSnapshotMs = pubMs;
+    publishSnapshotNow(pubMs);
   }
   static TelemetrySnapshot latestSnap;
   gShared.readInto(latestSnap);
@@ -525,6 +536,12 @@ void loop() {
   }
 
   pollSerialConsole();
+
+  if (gShared.hasStagedDirty()) {
+    const uint32_t pubMs = millis();
+    gLastSnapshotMs = pubMs;
+    publishSnapshotNow(pubMs);
+  }
 
   // Brief yield (1 ms) keeps FreeRTOS idle task healthy without hurting safety paths.
   delay(1);
