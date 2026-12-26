@@ -296,11 +296,12 @@ class FirebaseAuthClient {
             );
           }
 
-          final role = await fetchRole(
+          final fetchedRole = await _fetchRoleOrNull(
             config: config,
             uid: uid,
             idToken: idToken,
           );
+          final role = fetchedRole ?? _session?.role ?? UserRole.viewer;
           final session = AuthSession(
             uid: uid,
             email: savedEmail,
@@ -370,6 +371,21 @@ class FirebaseAuthClient {
     required String uid,
     required String idToken,
   }) async {
+    return await _fetchRoleOrNull(
+          config: config,
+          uid: uid,
+          idToken: idToken,
+        ) ??
+        UserRole.viewer;
+  }
+
+  /// Returns `null` on transient network/5xx errors so callers can preserve
+  /// an existing session's role rather than silently downgrading to viewer.
+  Future<UserRole?> _fetchRoleOrNull({
+    required FirebaseConfig config,
+    required String uid,
+    required String idToken,
+  }) async {
     final dbUrl = config.normalizedDatabaseUrl;
     if (dbUrl.isEmpty || uid.isEmpty) return UserRole.viewer;
     final uri = Uri.parse(
@@ -382,11 +398,17 @@ class FirebaseAuthClient {
         if (decoded is String) {
           return UserRole.fromWire(decoded);
         }
+        // Explicit null/non-string means no role assigned -> viewer.
+        return UserRole.viewer;
       }
+      if (res.statusCode == 403 || res.statusCode == 404) {
+        return UserRole.viewer;
+      }
+      // Transient 401/408/429/5xx -> preserve existing role on refresh.
+      return null;
     } catch (_) {
-      // Treat unknown role safely as viewer.
+      return null;
     }
-    return UserRole.viewer;
   }
 
   Future<void> signOut() async {

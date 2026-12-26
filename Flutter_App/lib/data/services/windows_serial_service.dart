@@ -25,7 +25,7 @@ class SerialLogLine {
 /// `System.IO.Ports.SerialPort` — zero native C++ plugins, zero CMake changes,
 /// and completely inert on Android/non-Windows platforms.
 class WindowsSerialService {
-  static final RegExp _portPattern = RegExp(r'^COM[0-9]{1,3}$');
+  static final RegExp _portPattern = RegExp(r'^COM[1-9][0-9]{0,2}$');
   static const List<int> supportedBaudRates = [
     9600,
     57600,
@@ -41,6 +41,9 @@ class WindowsSerialService {
   Process? _process;
   StreamSubscription<String>? _stdoutSub;
   StreamSubscription<String>? _stderrSub;
+  Future<void> _txChain = Future<void>.value();
+  int _sessionToken = 0;
+  bool _disposed = false;
   bool _connected = false;
   String? _activePort;
   int _activeBaud = 115200;
@@ -52,6 +55,7 @@ class WindowsSerialService {
   int get activeBaud => _activeBaud;
 
   static bool get isSupported => !kIsWeb && Platform.isWindows;
+  bool get isPlatformSupported => isSupported;
 
   /// Masks credentials inside `wifi`, `cloud`, and `pin` CLI commands before
   /// echoing transmitted text to the UI log.
@@ -63,9 +67,13 @@ class WindowsSerialService {
     if (cmd == 'wifi' && parts.length >= 3) {
       return '${parts[0]} ${parts[1]} ********';
     }
-    if (cmd == 'cloud' && parts.length >= 5) {
-      return '${parts[0]} ******** ******** ${parts[3]} ********'
-          '${parts.length >= 6 ? ' ${parts[5]}' : ''}';
+    if (cmd == 'cloud' && parts.length >= 2) {
+      final out = <String>[parts[0], '********'];
+      if (parts.length >= 3) out.add('********');
+      if (parts.length >= 4) out.add(parts[3]);
+      if (parts.length >= 5) out.add('********');
+      if (parts.length >= 6) out.add(parts[5]);
+      return out.join(' ');
     }
     if (cmd == 'pin' && parts.length >= 2) {
       return '${parts[0]} ********';
@@ -126,11 +134,16 @@ class WindowsSerialService {
     }
     final safeBaud = supportedBaudRates.contains(baudRate) ? baudRate : 115200;
 
-    await disconnect();
+    if (_disposed) return;
+    final token = ++_sessionToken;
+    await _disconnectInternal();
+    if (_disposed || token != _sessionToken) return;
 
     final dtrFlag = enableDtrRts ? r'$true' : r'$false';
     final script = '''
 \$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
 try {
   \$port = New-Object System.IO.Ports.SerialPort '$normalizedPort', $safeBaud, 'None', 8, 'One'
   \$port.Encoding = [System.Text.Encoding]::UTF8
@@ -145,24 +158,37 @@ try {
 
   \$stdinTask = [Console]::In.ReadLineAsync()
   \$buf = New-Object System.Text.StringBuilder
+  \$maxBuf = 8192
   while (\$port.IsOpen) {
     try {
       \$chunk = \$port.ReadExisting()
       if (\$chunk -and \$chunk.Length -gt 0) {
         [void]\$buf.Append(\$chunk)
-        \$text = \$buf.ToString()
-        \$idx = \$text.IndexOf("`n")
-        while (\$idx -ge 0) {
-          \$line = \$text.Substring(0, \$idx).TrimEnd("`r")
-          [Console]::Out.WriteLine(\$line)
-          [Console]::Out.Flush()
-          \$text = \$text.Substring(\$idx + 1)
+        if (\$chunk.Contains("`n") -or \$buf.Length -ge \$maxBuf) {
+          \$text = \$buf.ToString()
           \$idx = \$text.IndexOf("`n")
+          while (\$idx -ge 0) {
+            \$line = \$text.Substring(0, \$idx).TrimEnd("`r")
+            [Console]::Out.WriteLine(\$line)
+            [Console]::Out.Flush()
+            \$text = \$text.Substring(\$idx + 1)
+            \$idx = \$text.IndexOf("`n")
+          }
+          [void]\$buf.Clear()
+          if (\$text.Length -ge \$maxBuf) {
+            [Console]::Out.WriteLine(\$text)
+            [Console]::Out.Flush()
+          } else {
+            [void]\$buf.Append(\$text)
+          }
         }
-        [void]\$buf.Clear()
-        [void]\$buf.Append(\$text)
       }
-    } catch {}
+    } catch [System.TimeoutException] {
+    } catch {
+      [Console]::Error.WriteLine("SERIAL_ERR: \$_")
+      [Console]::Error.Flush()
+      exit 2
+    }
 
     if (\$stdinTask.IsCompleted) {
       \$cmd = \$stdinTask.Result
@@ -203,12 +229,17 @@ try {
         ['-NoProfile', '-NonInteractive', '-Command', script],
         mode: ProcessStartMode.normal,
       );
+      if (_disposed || token != _sessionToken) {
+        proc.kill();
+        return;
+      }
       _process = proc;
 
       _stdoutSub = proc.stdout
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen((line) {
+            if (_disposed || token != _sessionToken) return;
             if (line == '__W2W_OPENED__') {
               _setConnected(true);
               _emitSystem(
@@ -224,12 +255,14 @@ try {
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen((errLine) {
+            if (_disposed || token != _sessionToken) return;
             if (errLine.trim().isEmpty) return;
             _emitSystem(errLine, isError: true);
           });
 
       unawaited(
         proc.exitCode.then((code) {
+          if (_disposed || token != _sessionToken) return;
           if (_process == proc) {
             _process = null;
             final wasOpen = _connected;
@@ -246,40 +279,52 @@ try {
         }),
       );
     } catch (e) {
+      if (_disposed || token != _sessionToken) return;
       _setConnected(false);
       _emitSystem('Failed to open serial monitor: $e', isError: true);
     }
   }
 
-  Future<void> sendLine(String command) async {
-    final proc = _process;
-    if (proc == null || !_connected) {
-      _emitSystem('Not connected to any COM port.', isError: true);
-      return;
-    }
-    final clean = command.replaceAll('\r', '').replaceAll('\n', '');
-    try {
-      proc.stdin.writeln(clean);
-      await proc.stdin.flush();
-      _emit(
-        SerialLogLine(
-          timestamp: DateTime.now(),
-          text: '> ${maskOutgoingCommand(clean)}',
-          isTx: true,
-        ),
-      );
-    } catch (e) {
-      _emitSystem('Send failed: $e', isError: true);
-    }
+  Future<void> sendLine(String command) {
+    final next = _txChain.then((_) async {
+      final proc = _process;
+      if (_disposed || proc == null || !_connected) {
+        _emitSystem('Not connected to any COM port.', isError: true);
+        return;
+      }
+      final clean = command.replaceAll('\r', '').replaceAll('\n', '');
+      try {
+        proc.stdin.writeln(clean);
+        await proc.stdin.flush();
+        _emit(
+          SerialLogLine(
+            timestamp: DateTime.now(),
+            text: '> ${maskOutgoingCommand(clean)}',
+            isTx: true,
+          ),
+        );
+      } catch (e) {
+        _emitSystem('Send failed: $e', isError: true);
+      }
+    });
+    _txChain = next.catchError((_) {});
+    return next;
   }
 
   Future<void> disconnect() async {
+    ++_sessionToken;
+    await _disconnectInternal();
+  }
+
+  Future<void> _disconnectInternal() async {
     final proc = _process;
     _process = null;
     if (proc != null) {
       try {
+        await _txChain;
         proc.stdin.writeln('__W2W_QUIT__');
         await proc.stdin.flush();
+        await proc.stdin.close();
       } catch (_) {}
       try {
         await proc.exitCode.timeout(const Duration(milliseconds: 500));
@@ -292,9 +337,10 @@ try {
     _stdoutSub = null;
     _stderrSub = null;
     final wasConnected = _connected;
+    final prevPort = _activePort;
     _setConnected(false);
-    if (wasConnected && _activePort != null) {
-      _emitSystem('Closed $_activePort.');
+    if (wasConnected && prevPort != null) {
+      _emitSystem('Closed $prevPort.');
     }
   }
 
@@ -323,7 +369,9 @@ try {
   }
 
   void dispose() {
-    unawaited(disconnect());
+    _disposed = true;
+    ++_sessionToken;
+    unawaited(_disconnectInternal());
     _lineController.close();
     _stateController.close();
   }

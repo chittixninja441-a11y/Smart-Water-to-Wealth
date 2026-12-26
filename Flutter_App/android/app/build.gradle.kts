@@ -51,6 +51,7 @@ android {
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
+                logger.warn("WARNING: android/key.properties not found; signing release APK with debug key.")
                 signingConfigs.getByName("debug")
             }
         }

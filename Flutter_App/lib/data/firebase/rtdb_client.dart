@@ -161,6 +161,7 @@ class RtdbClient {
     required Future<String?> Function({bool forceRefresh}) getToken,
     required void Function(SseEvent event) onEvent,
     void Function(bool reconnecting, String? error)? onConnectionState,
+    Duration idleTimeout = const Duration(seconds: 60),
   }) {
     final handle = SseSubscription();
     unawaited(
@@ -171,6 +172,7 @@ class RtdbClient {
         getToken: getToken,
         onEvent: onEvent,
         onConnectionState: onConnectionState,
+        idleTimeout: idleTimeout,
       ),
     );
     return handle;
@@ -183,6 +185,7 @@ class RtdbClient {
     required Future<String?> Function({bool forceRefresh}) getToken,
     required void Function(SseEvent event) onEvent,
     void Function(bool reconnecting, String? error)? onConnectionState,
+    required Duration idleTimeout,
   }) async {
     var backoffS = AppConfig.reconnectInitialBackoffS;
     var forceRefreshNext = false;
@@ -205,6 +208,14 @@ class RtdbClient {
         ..headers['Cache-Control'] = 'no-cache';
 
       final streamClient = http.Client();
+      var clientClosed = false;
+      void closeClient() {
+        if (clientClosed) return;
+        clientClosed = true;
+        handle.detachClient(streamClient);
+        streamClient.close();
+      }
+
       handle.attachClient(streamClient);
 
       try {
@@ -212,6 +223,7 @@ class RtdbClient {
         if (handle.isCancelled) break;
 
         if (response.statusCode == 401 || response.statusCode == 403) {
+          closeClient();
           onConnectionState?.call(
             true,
             'Token rejected (${response.statusCode})',
@@ -223,6 +235,7 @@ class RtdbClient {
         }
 
         if (response.statusCode < 200 || response.statusCode >= 300) {
+          closeClient();
           onConnectionState?.call(true, 'Stream HTTP ${response.statusCode}');
           await handle.sleep(Duration(seconds: backoffS));
           backoffS = math.min(backoffS * 2, AppConfig.reconnectMaxBackoffS);
@@ -233,10 +246,16 @@ class RtdbClient {
         onConnectionState?.call(false, null);
 
         final parser = SseParser();
-        await for (final bytes in response.stream) {
+        final decodedStream = response.stream
+            .map((bytes) {
+              onBytesReceived?.call(bytes.length);
+              return bytes;
+            })
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .timeout(idleTimeout);
+
+        await for (final chunk in decodedStream) {
           if (handle.isCancelled) break;
-          onBytesReceived?.call(bytes.length);
-          final chunk = utf8.decode(bytes, allowMalformed: true);
           final events = parser.addChunk(chunk);
           for (final event in events) {
             if (event.isAuthRevoked) {
@@ -254,13 +273,28 @@ class RtdbClient {
           }
           if (forceRefreshNext) break;
         }
+        if (!handle.isCancelled && !forceRefreshNext) {
+          for (final event in parser.close()) {
+            if (event.isAuthRevoked) {
+              forceRefreshNext = true;
+              break;
+            }
+            if (event.isCancel) {
+              onConnectionState?.call(
+                false,
+                'Stream cancelled by server rules.',
+              );
+              return;
+            }
+            onEvent(event);
+          }
+        }
         if (handle.isCancelled) break;
       } catch (_) {
         if (handle.isCancelled) break;
         onConnectionState?.call(true, 'Stream disconnected — reconnecting');
       } finally {
-        handle.detachClient(streamClient);
-        streamClient.close();
+        closeClient();
       }
 
       if (!handle.isCancelled) {

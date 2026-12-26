@@ -4,6 +4,7 @@ import '../../core/config/app_config.dart';
 import '../../core/constants/protocol_constants.dart';
 import '../../domain/models/command_ack.dart';
 import '../../domain/models/connection_status.dart';
+import '../../domain/models/device_command.dart';
 import '../../domain/models/device_snapshot.dart';
 import 'device_repository.dart';
 
@@ -16,6 +17,7 @@ class HybridDeviceRepository implements DeviceRepository {
   final ConnectionMode mode;
   final DeviceRepository? cloudRepo;
   final DeviceRepository? localRepo;
+  final Duration failoverGrace;
 
   final _controller = StreamController<DeviceSnapshot>.broadcast();
   StreamSubscription<DeviceSnapshot>? _cloudSub;
@@ -23,16 +25,45 @@ class HybridDeviceRepository implements DeviceRepository {
   DeviceSnapshot _latestCloud = const DeviceSnapshot();
   DeviceSnapshot _latestLocal = const DeviceSnapshot();
   DeviceSnapshot _current = const DeviceSnapshot();
+  bool _usingLocal = false;
+  Timer? _failoverTimer;
 
-  HybridDeviceRepository({required this.mode, this.cloudRepo, this.localRepo});
+  HybridDeviceRepository({
+    required this.mode,
+    this.cloudRepo,
+    this.localRepo,
+    this.failoverGrace = const Duration(seconds: 6),
+  });
 
   bool get _preferLocal {
     if (mode == ConnectionMode.local) return true;
     if (mode == ConnectionMode.cloud) return false;
     if (localRepo == null) return false;
     if (cloudRepo == null) return true;
-    // Prefer local when paired device is actively live on LAN.
-    return _latestLocal.isLive;
+    return _usingLocal;
+  }
+
+  void _updateFailoverState() {
+    if (mode != ConnectionMode.hybrid ||
+        localRepo == null ||
+        cloudRepo == null) {
+      return;
+    }
+    if (_latestLocal.isLive) {
+      _failoverTimer?.cancel();
+      _failoverTimer = null;
+      _usingLocal = true;
+      return;
+    }
+    if (_usingLocal && _failoverTimer == null) {
+      _failoverTimer = Timer(failoverGrace, () {
+        _failoverTimer = null;
+        if (!_latestLocal.isLive) {
+          _usingLocal = false;
+          _emitMerged();
+        }
+      });
+    }
   }
 
   DeviceRepository? get _activeRepo {
@@ -53,6 +84,7 @@ class HybridDeviceRepository implements DeviceRepository {
     if (mode != ConnectionMode.cloud && localRepo != null) {
       _localSub = localRepo!.snapshots.listen((snap) {
         _latestLocal = snap;
+        _updateFailoverState();
         _emitMerged();
       });
       starts.add(localRepo!.start());
@@ -60,6 +92,7 @@ class HybridDeviceRepository implements DeviceRepository {
     if (mode != ConnectionMode.local && cloudRepo != null) {
       _cloudSub = cloudRepo!.snapshots.listen((snap) {
         _latestCloud = snap;
+        _updateFailoverState();
         _emitMerged();
       });
       starts.add(cloudRepo!.start());
@@ -73,6 +106,8 @@ class HybridDeviceRepository implements DeviceRepository {
 
   @override
   Future<void> stop() async {
+    _failoverTimer?.cancel();
+    _failoverTimer = null;
     await _cloudSub?.cancel();
     await _localSub?.cancel();
     _cloudSub = null;
@@ -83,7 +118,16 @@ class HybridDeviceRepository implements DeviceRepository {
 
   @override
   Future<void> refresh() async {
-    await _activeRepo?.refresh();
+    final tasks = <Future<void>>[];
+    if (mode != ConnectionMode.cloud && localRepo != null) {
+      tasks.add(localRepo!.refresh());
+    }
+    if (mode != ConnectionMode.local && cloudRepo != null) {
+      tasks.add(cloudRepo!.refresh());
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
+    }
   }
 
   @override
@@ -142,14 +186,29 @@ class HybridDeviceRepository implements DeviceRepository {
     }
 
     final base = identical(active, localRepo) ? _latestLocal : _latestCloud;
+    final other = identical(active, localRepo) ? _latestCloud : _latestLocal;
+    final mergedPending = <String, PendingCommand>{
+      ...other.pendingCommands,
+      ...base.pendingCommands,
+    };
+    final mergedAcks = <String, CommandAck>{
+      ...other.acks,
+      ...base.acks,
+    };
     final combinedBytes =
         _latestCloud.downloadedBytes + _latestLocal.downloadedBytes;
-    _current = base.copyWith(downloadedBytes: combinedBytes);
+    _current = base.copyWith(
+      downloadedBytes: combinedBytes,
+      pendingCommands: mergedPending,
+      acks: mergedAcks,
+    );
     _controller.add(_current);
   }
 
   @override
   void dispose() {
+    _failoverTimer?.cancel();
+    _failoverTimer = null;
     unawaited(_cloudSub?.cancel());
     unawaited(_localSub?.cancel());
     cloudRepo?.dispose();

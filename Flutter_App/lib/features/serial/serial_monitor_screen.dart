@@ -39,6 +39,7 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
   bool _autoScroll = true;
   bool _showTimestamps = true;
   bool _loadingPorts = false;
+  bool _connecting = false;
   bool _connected = false;
 
   StreamSubscription<SerialLogLine>? _lineSub;
@@ -55,7 +56,7 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
       if (!mounted) return;
       setState(() => _connected = val);
     });
-    if (WindowsSerialService.isSupported) {
+    if (svc.isPlatformSupported) {
       unawaited(_refreshPorts());
     }
   }
@@ -80,7 +81,7 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
     });
     if (_autoScroll) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scrollCtrl.hasClients) return;
+        if (!mounted || !_scrollCtrl.hasClients) return;
         _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
       });
     }
@@ -100,6 +101,7 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
   }
 
   Future<void> _toggleConnect() async {
+    if (_connecting) return;
     final svc = ref.read(windowsSerialServiceProvider);
     if (_connected) {
       await svc.disconnect();
@@ -115,11 +117,16 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
       );
       return;
     }
-    await svc.connect(
-      portName: port,
-      baudRate: _baudRate,
-      enableDtrRts: _dtrRts,
-    );
+    setState(() => _connecting = true);
+    try {
+      await svc.connect(
+        portName: port,
+        baudRate: _baudRate,
+        enableDtrRts: _dtrRts,
+      );
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
   }
 
   Future<void> _sendCommand([String? quick]) async {
@@ -170,7 +177,8 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!WindowsSerialService.isSupported) {
+    final svc = ref.watch(windowsSerialServiceProvider);
+    if (!svc.isPlatformSupported) {
       return ListView(
         padding: const EdgeInsets.all(AppSpacing.md),
         children: const [
@@ -295,7 +303,7 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
                               ),
                             )
                             .toList(),
-                        onChanged: _connected
+                        onChanged: (_connected || _connecting)
                             ? null
                             : (v) {
                                 if (v != null) setState(() => _baudRate = v);
@@ -310,11 +318,23 @@ class _SerialMonitorScreenState extends ConsumerState<SerialMonitorScreen> {
                               foregroundColor: Colors.white,
                             )
                           : null,
-                      onPressed: _toggleConnect,
-                      icon: Icon(
-                        _connected ? Icons.link_off_rounded : Icons.usb_rounded,
+                      onPressed: _connecting ? null : _toggleConnect,
+                      icon: _connecting
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              _connected
+                                  ? Icons.link_off_rounded
+                                  : Icons.usb_rounded,
+                            ),
+                      label: Text(
+                        _connecting
+                            ? 'Connecting…'
+                            : (_connected ? 'Disconnect' : 'Connect'),
                       ),
-                      label: Text(_connected ? 'Disconnect' : 'Connect'),
                     ),
                     OutlinedButton.icon(
                       onPressed: visible.isEmpty

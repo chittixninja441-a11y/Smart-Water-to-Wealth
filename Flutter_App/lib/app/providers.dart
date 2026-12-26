@@ -186,6 +186,8 @@ final firebaseAuthClientProvider = Provider<FirebaseAuthClient>((ref) {
 });
 
 class AuthController extends Notifier<AuthState> {
+  int _authGen = 0;
+
   @override
   AuthState build() {
     Future.microtask(_restore);
@@ -193,8 +195,10 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> _restore() async {
+    final gen = _authGen;
     final config = ref.read(appPreferencesProvider).firebaseConfig;
     if (!config.isConfigured) {
+      if (!ref.mounted || gen != _authGen) return;
       state = state.copyWith(isInitialized: true);
       return;
     }
@@ -202,6 +206,7 @@ class AuthController extends Notifier<AuthState> {
     final res = await ref
         .read(firebaseAuthClientProvider)
         .restoreSession(config);
+    if (!ref.mounted || gen != _authGen) return;
     switch (res) {
       case Ok(:final value):
         state = state.copyWith(
@@ -220,11 +225,13 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<bool> signIn(String email, String password) async {
+    final gen = ++_authGen;
     state = state.copyWith(isLoading: true, clearError: true);
     final config = ref.read(appPreferencesProvider).firebaseConfig;
     final res = await ref
         .read(firebaseAuthClientProvider)
         .signInWithPassword(config: config, email: email, password: password);
+    if (!ref.mounted || gen != _authGen) return false;
     switch (res) {
       case Ok(:final value):
         state = state.copyWith(
@@ -253,6 +260,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   void enterLocalMode() {
+    ++_authGen;
     final prefs = ref.read(appPreferencesProvider.notifier);
     if (ref.read(appPreferencesProvider).connectionMode ==
         ConnectionMode.cloud) {
@@ -266,11 +274,17 @@ class AuthController extends Notifier<AuthState> {
   }
 
   void leaveLocalBypassToLogin() {
+    ++_authGen;
     state = state.copyWith(localModeBypass: false, clearError: true);
   }
 
   Future<void> signOut() async {
+    final gen = ++_authGen;
     await ref.read(firebaseAuthClientProvider).signOut();
+    if (!ref.mounted || gen != _authGen) return;
+    ref.read(lastCommandFeedbackProvider.notifier).setAck(null);
+    ref.read(liveActivityFeedProvider.notifier).clear();
+    ref.read(inFlightCommandsProvider.notifier).clear();
     state = const AuthState(isInitialized: true);
   }
 }
@@ -295,6 +309,8 @@ final localLanClientProvider = Provider<LocalLanClient>((ref) {
 });
 
 class PairedDeviceNotifier extends Notifier<PairedDevice?> {
+  int _pairGen = 0;
+
   @override
   PairedDevice? build() {
     Future.microtask(_load);
@@ -302,17 +318,23 @@ class PairedDeviceNotifier extends Notifier<PairedDevice?> {
   }
 
   Future<void> _load() async {
+    final gen = _pairGen;
     final device = await ref.read(localLanClientProvider).loadPairedDevice();
+    if (!ref.mounted || gen != _pairGen) return;
     state = device;
   }
 
   Future<void> setPaired(PairedDevice device) async {
+    final gen = ++_pairGen;
     await ref.read(localLanClientProvider).savePairedDevice(device);
+    if (!ref.mounted || gen != _pairGen) return;
     state = device;
   }
 
   Future<void> unpair() async {
+    final gen = ++_pairGen;
     await ref.read(localLanClientProvider).clearPairedDevice();
+    if (!ref.mounted || gen != _pairGen) return;
     state = null;
   }
 }
@@ -469,6 +491,11 @@ class InFlightCommandsNotifier extends Notifier<Set<String>> {
     final next = {...state}..remove(key);
     state = Set.unmodifiable(next);
   }
+
+  void clear() {
+    if (state.isEmpty) return;
+    state = const <String>{};
+  }
 }
 
 final inFlightCommandsProvider =
@@ -563,6 +590,7 @@ class UpdateCheckNotifier extends Notifier<UpdateCheckState> {
     final res = await ref
         .read(updateServiceProvider)
         .checkForUpdates(currentVersion: version, force: force);
+    if (!ref.mounted) return res;
     state = UpdateCheckState(result: res, checking: false, dismissed: false);
     return res;
   }

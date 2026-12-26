@@ -40,16 +40,25 @@ class LocalLanClient {
   });
 
   Uri _uri(String ip, String path, {Map<String, String>? query}) {
-    final cleanIp = ip
+    var cleanHost = ip
         .trim()
         .replaceFirst(RegExp(r'^https?://'), '')
         .split('/')
         .first;
+    var port = AppConfig.defaultLocalPort;
+    if (':'.allMatches(cleanHost).length == 1) {
+      final parts = cleanHost.split(':');
+      final parsedPort = int.tryParse(parts[1]);
+      cleanHost = parts[0].trim();
+      if (parsedPort != null && parsedPort >= 1 && parsedPort <= 65535) {
+        port = parsedPort;
+      }
+    }
     final cleanPath = path.startsWith('/') ? path : '/$path';
     return Uri(
       scheme: 'http',
-      host: cleanIp,
-      port: AppConfig.defaultLocalPort,
+      host: cleanHost,
+      port: port,
       path: cleanPath,
       queryParameters: query,
     );
@@ -286,9 +295,22 @@ class LocalLanClient {
       priority: _RequestPriority.poll,
     );
     return switch (res) {
-      Ok(:final value) => Ok(asStringMap(jsonDecode(value.response.body))),
+      Ok(:final value) => _tryDecodeJsonMap(value.response.body),
       Err(:final failure) => Err(failure),
     };
+  }
+
+  Result<Map<String, dynamic>> _tryDecodeJsonMap(String raw) {
+    try {
+      return Ok(asStringMap(jsonDecode(raw)));
+    } catch (_) {
+      return const Err(
+        AppFailure(
+          code: 'INVALID_RESPONSE',
+          message: 'Device returned malformed JSON.',
+        ),
+      );
+    }
   }
 
   Future<Result<CommandAck>> sendCommand(
@@ -308,12 +330,12 @@ class LocalLanClient {
           : _RequestPriority.command,
     );
     return switch (res) {
-      Ok(:final value) => Ok(
-        CommandAck.fromJson(
-          asStringMap(jsonDecode(value.response.body)),
-          fallbackCommandId: command.commandId,
+      Ok(:final value) => switch (_tryDecodeJsonMap(value.response.body)) {
+        Ok(:final value) => Ok(
+          CommandAck.fromJson(value, fallbackCommandId: command.commandId),
         ),
-      ),
+        Err(:final failure) => Err(failure),
+      },
       Err(:final failure) => Err(failure),
     };
   }
@@ -605,7 +627,7 @@ class LocalLanClient {
           if (synced case Ok(:final value)) {
             final resynced = await _withCounterLock(() async {
               final cur = _lastIssuedCounters[updated.pairId] ?? 0;
-              final targetCounter = cur > nextCounter ? cur : value;
+              final targetCounter = cur > value ? cur : value;
               _lastIssuedCounters[updated.pairId] = targetCounter;
               final saved = updated.copyWith(counter: targetCounter);
               await savePairedDevice(saved);

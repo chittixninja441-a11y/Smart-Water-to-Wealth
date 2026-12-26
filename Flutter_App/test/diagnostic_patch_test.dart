@@ -22,6 +22,7 @@ class _RecordingRtdbClient extends RtdbClient {
     required Future<String?> Function({bool forceRefresh}) getToken,
     required void Function(SseEvent event) onEvent,
     void Function(bool reconnecting, String? error)? onConnectionState,
+    Duration idleTimeout = const Duration(seconds: 60),
   }) {
     subscribedPaths.add(path);
     lastOnEvent = onEvent;

@@ -185,7 +185,16 @@ class _AppShellState extends ConsumerState<AppShell> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final idx in [4, 5, 6, 7])
+              for (final idx in [
+                4,
+                5,
+                if (!kIsWeb &&
+                    Platform.isWindows &&
+                    WindowsSerialService.isSupported)
+                  8,
+                6,
+                7,
+              ])
                 ListTile(
                   leading: Icon(_destinations[idx].selectedIcon),
                   title: Text(_destinations[idx].label),
