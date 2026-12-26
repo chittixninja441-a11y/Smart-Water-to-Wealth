@@ -150,6 +150,15 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
   }
   lastDrawMs_ = nowMonoMs;
 
+  if (!probeAddress(address_, clockHz_)) {
+    if (++i2cFailCount_ >= 3) {
+      detected_ = false;
+      Serial.println("[OLED] Display disconnected (I2C NACK x3); pausing draws");
+    }
+    return expired;
+  }
+  i2cFailCount_ = 0;
+
   drawFrame(snap, displayState, autoPage_);
   return expired;
 }

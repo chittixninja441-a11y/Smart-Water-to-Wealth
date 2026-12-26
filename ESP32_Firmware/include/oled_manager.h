@@ -48,6 +48,7 @@ class OledManager {
   uint32_t lastDrawMs_ = 0;
   uint32_t lastPageSwitchMs_ = 0;
   uint8_t autoPage_ = 0;
+  uint8_t i2cFailCount_ = 0;
 };
 
 }  // namespace w2w

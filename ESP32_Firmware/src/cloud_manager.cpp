@@ -269,6 +269,9 @@ void CloudManager::applyPendingSessionReset() {
   for (size_t i = 0; i < 6; ++i) {
     retryAcks_[i] = PendingAckRetry{};
   }
+  hasPendingAlertLog_ = false;
+  pendingAlertLogAttempts_ = 0;
+  pendingAlertLog_ = AlertLogEvent{};
   setState(cfg_ && cfg_->hasCloudConfig() ? CloudState::CONNECTING
                                           : CloudState::DISCONNECTED);
   Serial.println("[CLOUD] Credentials updated; session reset");
@@ -805,14 +808,20 @@ bool CloudManager::pruneOneAck(const CloudCredentials& creds) {
       static_cast<uint8_t>((ackRingHead_ + 32 - ackRingCount_) % 32);
   char oldId[32];
   copyStr(oldId, sizeof(oldId), ackRing_[oldestIdx]);
-  ackRingCount_--;
-  if (!oldId[0] || !isValidCommandId(oldId)) return false;
+  if (!oldId[0] || !isValidCommandId(oldId)) {
+    ackRingCount_--;
+    return false;
+  }
 
   String delUrl = String(creds.databaseUrl) + "/devices/" + creds.deviceId +
                   "/acknowledgements/" + oldId + ".json?auth=" + idToken_;
   int code = -1;
   String resp;
-  httpRequest("DELETE", delUrl.c_str(), nullptr, nullptr, code, resp);
+  const bool delOk =
+      httpRequest("DELETE", delUrl.c_str(), nullptr, nullptr, code, resp);
+  if (delOk || code == 404) {
+    ackRingCount_--;
+  }
   return true;
 }
 
@@ -844,8 +853,13 @@ bool CloudManager::processAcks(const CloudCredentials& creds, uint8_t maxAcks,
       if (!ack.mirrorToCloud) {
         String cmdUrl =
             base + "/commands/" + ack.commandId + ".json?auth=" + idToken_;
-        httpRequest("DELETE", cmdUrl.c_str(), nullptr, nullptr, code, resp);
-        removeInFlight(ack.commandId);
+        int delCode = -1;
+        String delResp;
+        const bool delOk = httpRequest("DELETE", cmdUrl.c_str(), nullptr,
+                                       nullptr, delCode, delResp);
+        if (delOk || delCode == 404) {
+          removeInFlight(ack.commandId);
+        }
       }
       return true;
     }
@@ -1053,15 +1067,31 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
     return true;
   }
 
-  AlertLogEvent ev;
-  if (shared_->popAlertLogEvent(ev)) {
+  if (!hasPendingAlertLog_) {
+    if (shared_->popAlertLogEvent(pendingAlertLog_)) {
+      hasPendingAlertLog_ = true;
+      pendingAlertLogAttempts_ = 0;
+    }
+  }
+  if (hasPendingAlertLog_) {
     JsonDocument doc;
-    writeAlertJson(ev.record, doc.to<JsonObject>());
+    writeAlertJson(pendingAlertLog_.record, doc.to<JsonObject>());
     char path[48];
     snprintf(path, sizeof(path), "/alerts/log/a%02lu.json",
-             static_cast<unsigned long>(ev.slotIndex % ALERT_LOG_SIZE));
-    sendBg(path, doc);
-    return !lastTransportFail_ && !lastHeapDeferred_ && !lastPermDenied_;
+             static_cast<unsigned long>(pendingAlertLog_.slotIndex % ALERT_LOG_SIZE));
+    if (sendBg(path, doc)) {
+      hasPendingAlertLog_ = false;
+      pendingAlertLogAttempts_ = 0;
+      return true;
+    }
+    if (!lastHeapDeferred_ && !tokenRefreshNeeded_) {
+      pendingAlertLogAttempts_++;
+    }
+    if (pendingAlertLogAttempts_ >= 4) {
+      hasPendingAlertLog_ = false;
+      pendingAlertLogAttempts_ = 0;
+    }
+    return false;
   }
 
   return true;

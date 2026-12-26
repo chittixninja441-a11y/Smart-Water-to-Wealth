@@ -16,17 +16,18 @@ void WifiManager::begin(const ConfigManager& cfg, ConnectionMode mode) {
   WiFi.setAutoReconnect(false);
   WiFi.setSleep(false);  // Avoid modem-sleep TLS/select timeouts in AP+STA mode.
 
-  uint8_t mac[6]{};
-  WiFi.macAddress(mac);
-  snprintf(apSsid_, sizeof(apSsid_), "W2W-Setup-%02X%02X", mac[4], mac[5]);
-  cfg.softApPassword(apPass_, sizeof(apPass_));
-
   WifiCredentials creds = cfg.wifi();
   const bool hasCreds = creds.ssid[0] != '\0';
   const bool wantAp =
       (mode != ConnectionMode::CLOUD) || !hasCreds;
 
   WiFi.mode(wantAp ? WIFI_AP_STA : WIFI_STA);
+
+  uint8_t mac[6]{};
+  WiFi.macAddress(mac);
+  snprintf(apSsid_, sizeof(apSsid_), "W2W-Setup-%02X%02X", mac[4], mac[5]);
+  cfg.softApPassword(apPass_, sizeof(apPass_));
+
   if (wantAp) {
     startAp(apPass_);
   }

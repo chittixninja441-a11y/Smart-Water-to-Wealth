@@ -135,6 +135,11 @@ class CloudManager {
     CommandAck ack;
   };
   PendingAckRetry retryAcks_[6]{};
+
+  // Single-slot retry buffer so failed /alerts/log PUTs are not dropped.
+  bool hasPendingAlertLog_ = false;
+  uint8_t pendingAlertLogAttempts_ = 0;
+  AlertLogEvent pendingAlertLog_{};
 };
 
 }  // namespace w2w

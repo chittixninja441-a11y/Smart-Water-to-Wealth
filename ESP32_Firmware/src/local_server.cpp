@@ -16,15 +16,16 @@ namespace w2w {
 
 namespace {
 const char* kCollectHeaders[] = {"X-W2W-Pair", "X-W2W-Counter", "X-W2W-Sig"};
+constexpr size_t kMaxLanBodyBytes = 4096u;
 
 bool parseUint64Strict(const char* s, uint64_t& out) {
   if (!s || !s[0]) return false;
   uint64_t v = 0;
   for (size_t i = 0; s[i] != '\0'; ++i) {
     if (s[i] < '0' || s[i] > '9') return false;
-    uint64_t prev = v;
-    v = v * 10u + static_cast<uint64_t>(s[i] - '0');
-    if (v < prev) return false;
+    const uint64_t d = static_cast<uint64_t>(s[i] - '0');
+    if (v > (UINT64_MAX - d) / 10u) return false;
+    v = v * 10u + d;
   }
   out = v;
   return true;
@@ -283,6 +284,10 @@ bool LocalServer::verifySignedRequest(const char* method, const char* path,
     return false;
   }
 
+  if (body.length() > kMaxLanBodyBytes) {
+    sendJson(413, "{\"error\":\"PAYLOAD_TOO_LARGE\"}");
+    return false;
+  }
   // Verify HMAC-SHA256 signature BEFORE reporting counter value (prevents probing).
   const size_t bufLen = strlen(method) + strlen(path) + body.length() + 48u;
   char* signBuf = static_cast<char*>(malloc(bufLen));
