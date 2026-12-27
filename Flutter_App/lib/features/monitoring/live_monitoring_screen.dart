@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/services/demo_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
 import '../../domain/models/device_snapshot.dart';
@@ -28,7 +29,9 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
   Widget build(BuildContext context) {
     final snap =
         ref.watch(deviceSnapshotProvider).value ?? const DeviceSnapshot();
-    final history = snap.history;
+    final demo = ref.watch(demoControllerProvider);
+    final simMode = demo.simActive;
+    final history = simMode ? demo.simHistory : snap.history;
     final tel = snap.telemetry;
     final settings = snap.settings;
     final anchor = history.isNotEmpty &&
@@ -41,8 +44,9 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
     final gasAlertFault = snap.activeAlerts.any(
       (a) => a.active && a.type == 'GAS_SENSOR_FAULT',
     );
-    final gasFault = (tel?.gas.isFault ?? false) || gasAlertFault;
-    final gasWarmup = !gasFault && (tel?.gas.isWarmup ?? false);
+    final gasFault = !simMode && ((tel?.gas.isFault ?? false) || gasAlertFault);
+    final gasWarmup = !simMode && !gasFault && (tel?.gas.isWarmup ?? false);
+    final effectiveLive = simMode || snap.isLive;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -55,13 +59,16 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
         final charts = [
           _MetricChartCard(
             title: 'MQ-2 Gas',
-            subtitle: 'raw ADC — not ppm',
+            subtitle: simMode
+                ? 'DEMO / SIMULATION — not real ADC'
+                : 'raw ADC — not ppm',
             unit: 'ADC',
             decimals: 0,
-            currentValue:
-                snap.isLive && tel?.gas.raw != null && !tel!.gas.isFault
-                ? tel.gas.raw!.toDouble()
-                : null,
+            currentValue: simMode
+                ? demo.simGasRaw
+                : (snap.isLive && tel?.gas.raw != null && !tel!.gas.isFault
+                      ? tel.gas.raw!.toDouble()
+                      : null),
             threshold: settings.gasThresholdRaw.toDouble(),
             color: AppColors.cyan,
             samples: visible,
@@ -70,57 +77,72 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             faultLabel: gasFault
                 ? 'No data / Sensor fault'
                 : 'Sensor warming up (${tel?.gas.warmupLeftS ?? 0}s)',
-            isLive: snap.isLive,
+            badge: simMode ? 'DEMO SIM' : null,
+            isLive: effectiveLive,
             height: chartHeight,
           ),
           _MetricChartCard(
             title: 'Temperature',
-            subtitle: 'DHT11 ambient / oven simulation',
+            subtitle: simMode
+                ? 'DEMO / SIMULATION — not real DHT11'
+                : 'DHT11 ambient / oven simulation',
             unit: '°C',
             decimals: 1,
-            currentValue:
-                snap.isLive && tel?.dht.tempC != null && !tel!.dht.isFault
-                ? tel.dht.tempC
-                : null,
+            currentValue: simMode
+                ? demo.simTempC
+                : (snap.isLive && tel?.dht.tempC != null && !tel!.dht.isFault
+                      ? tel.dht.tempC
+                      : null),
             threshold: settings.tempThresholdC,
             color: AppColors.running,
             samples: visible,
             valueSelector: (s) => s.dhtFault ? null : s.tempC,
-            isFault: tel?.dht.isFault ?? false,
+            isFault: !simMode && (tel?.dht.isFault ?? false),
             faultLabel: 'No data / DHT11 fault',
-            isLive: snap.isLive,
+            badge: simMode ? 'DEMO SIM' : null,
+            isLive: effectiveLive,
             height: chartHeight,
           ),
           _MetricChartCard(
             title: 'Humidity',
-            subtitle: 'DHT11 relative humidity',
+            subtitle: simMode
+                ? 'DEMO / SIMULATION — not real DHT11'
+                : 'DHT11 relative humidity',
             unit: '%',
             decimals: 0,
-            currentValue:
-                snap.isLive && tel?.dht.humidity != null && !tel!.dht.isFault
-                ? tel.dht.humidity
-                : null,
+            currentValue: simMode
+                ? demo.simHumidity
+                : (snap.isLive &&
+                          tel?.dht.humidity != null &&
+                          !tel!.dht.isFault
+                      ? tel.dht.humidity
+                      : null),
             color: AppColors.info,
             samples: visible,
             valueSelector: (s) => s.dhtFault ? null : s.humidity,
-            isFault: tel?.dht.isFault ?? false,
+            isFault: !simMode && (tel?.dht.isFault ?? false),
             faultLabel: 'No data / DHT11 fault',
-            isLive: snap.isLive,
+            badge: simMode ? 'DEMO SIM' : null,
+            isLive: effectiveLive,
             height: chartHeight,
           ),
           _MetricChartCard(
             title: 'Turbidity',
-            subtitle: 'Estimated water clarity',
+            subtitle: simMode
+                ? 'DEMO / SIMULATION — estimated clarity'
+                : 'Estimated water clarity',
             unit: 'NTU',
             decimals: 1,
-            currentValue: snap.isLive ? tel?.turbidity.ntu : null,
+            currentValue: simMode
+                ? demo.simTurbidity
+                : (snap.isLive ? tel?.turbidity.ntu : null),
             color: AppColors.warning,
             samples: visible,
             valueSelector: (s) => s.turbidityNtu,
             isFault: false,
             faultLabel: 'No simulated samples yet',
-            badge: 'SIMULATED',
-            isLive: snap.isLive,
+            badge: simMode ? 'DEMO SIM' : 'SIMULATED',
+            isLive: effectiveLive,
             height: chartHeight,
           ),
         ];
@@ -128,7 +150,58 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
         return ListView(
           padding: const EdgeInsets.all(AppSpacing.md),
           children: [
-            if (!snap.isLive) ...[
+            if (simMode) ...[
+              Container(
+                key: const Key('monitoring_demo_sim_banner'),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.warning.withValues(alpha: 0.65),
+                  ),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.science_rounded,
+                          color: AppColors.warning,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'DEMO / SIMULATION DATA — Not real sensor readings (${demo.simSecondsLeft}s left)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.warning,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => ref
+                          .read(demoControllerProvider.notifier)
+                          .stopSimulationDemo(
+                            reason: 'Sensor simulation stopped.',
+                          ),
+                      icon: const Icon(Icons.stop_rounded, size: 16),
+                      label: const Text('Stop Demo'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ] else if (!snap.isLive) ...[
               CachedDataBanner(status: snap.connectionStatus),
               const SizedBox(height: 12),
             ],
@@ -139,7 +212,9 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
               alignment: WrapAlignment.spaceBetween,
               children: [
                 Text(
-                  'Live Sensor Trends (${visible.length} pts)',
+                  simMode
+                      ? 'Demo Simulation Trends (${visible.length} pts)'
+                      : 'Live Sensor Trends (${visible.length} pts)',
                   style: Theme.of(context).textTheme.titleMedium
                       ?.copyWith(fontWeight: FontWeight.w800),
                 ),

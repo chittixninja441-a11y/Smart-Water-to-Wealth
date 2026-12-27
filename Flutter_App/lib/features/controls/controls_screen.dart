@@ -9,6 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/models/device_snapshot.dart';
 import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/connectivity_banner.dart';
+import '../../shared/widgets/demo_mode_card.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/status_pill.dart';
 
@@ -452,6 +453,9 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
         const SizedBox(height: 16),
 
         // Per-stage cards
+        const DemoModeCard(),
+        const SizedBox(height: 12),
+
         ...kStageDescriptors.map((stage) {
           final n = stage.stageNumber;
           final reportedOn = snap.reportedState.isStageOn(n);
