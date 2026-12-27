@@ -1,4 +1,4 @@
-# Smart Waste-to-Wealth v4.0 — ESP32 Firmware
+# Smart Waste-to-Wealth v1.1.0 — ESP32 Firmware
 
 Exhibition IoT firmware for the 30-pin ESP32 DevKit (`esp32dev`, ESP32-WROOM-32, CH340, 4 MB flash) built with PlatformIO (`espressif32@6.9.0`, Arduino-ESP32 core 2.0.17, C++17).
 
@@ -10,11 +10,11 @@ Exhibition IoT firmware for the 30-pin ESP32 DevKit (`esp32dev`, ESP32-WROOM-32,
 | Module | Files | Purpose |
 |---|---|---|
 | Pins & Profiles | `include/pins.h` | Single source of truth for GPIOs (`OWNER_2026_12` default + `SPEC_PROVISIONAL` build flag) with compile-time `static_assert` checks |
-| Config & Secrets | `include/config.h`, `include/secrets.example.h`, `include/version.h` | Electrical logic (`RELAY_GPIO_ACTIVE_HIGH=1`, `BUZZER_GPIO_ACTIVE_HIGH=1`), `MQ2_DIVIDER_RATIO=2.0`, hardware gates, optional gitignored `include/secrets.h` |
+| Config & Secrets | `include/config.h`, `include/secrets.example.h`, `include/version.h` | Electrical logic (`RELAY_GPIO_ACTIVE_HIGH=0` direct active-LOW; `BUZZER_GPIO_ACTIVE_HIGH=1` via BC547 NPN), `MQ2_DIVIDER_RATIO=2.0`, hardware gates, optional gitignored `include/secrets.h` |
 | Shared Types & Core Logic | `include/types.h`, `include/protocol_logic.h`, `src/protocol_logic.cpp` | Pure C++17 (no `Arduino.h`): command validation, duplicate ring (64), expiry/pre-boot discard, lease tracker, safety latch, gas/DHT hysteresis, turbidity sim, settings clamping, HMAC message builders |
 | Crypto | `include/hmac_crypto.h`, `src/hmac_crypto.cpp` | mbedtls HMAC-SHA256, salted SHA-256 PIN hashing, hardware RNG hex |
 | NVS Config | `include/config_manager.h`, `src/config_manager.cpp` | Thread-safe `Preferences` persistence for Wi-Fi, Firebase, PIN, SoftAP password, pairings (max 4, lazy counter flush), settings, and OLED config |
-| Actuators | `motor_manager.*`, `relay_manager.*` | L298N LEDC PWM (1.5 kHz, 10-bit, 2 s soft-start, min duty floor, timeout), 2-channel relay with NPN active-HIGH stage |
+| Actuators | `motor_manager.*`, `relay_manager.*` | L298N LEDC PWM (1.5 kHz, 10-bit, 2 s soft-start, min duty floor, timeout), 2-channel relay (`RELAY_GPIO_ACTIVE_HIGH=0` default; set `1` only if driven via BC547 NPN) |
 | Sensors & Sim | `mq2_manager.*`, `dht_manager.*`, `turbidity_simulator.*` | MQ-2 ADC1 moving average + stuck/disconnected fault (no ppm reported), DHT11 2.5 s reads + 3-NaN fault, turbidity simulation (`source: "SIMULATION"`) |
 | Indicators | `buzzer_manager.*`, `oled_manager.*` | Non-blocking buzzer patterns + silence timer; U8g2 HW I2C OLED (`SH1106`/`SSD1306` selectable, `0x3C`/`0x3D` scan, LCIT logo, Developer screen, <= 3.3 Hz) |
 | Safety | `safety_manager.*` | Independent gas/temp alarms, emergency latch/reset, comm-loss failsafe, `RTC_NOINIT_ATTR` crash-loop `SAFE_MODE` |
@@ -39,6 +39,7 @@ Passwords and PINs are never echoed back.
 ```text
 wifi <ssid> <pass>
 cloud <apiKey> <databaseUrl> <email> <password> <deviceId>
+mode <local|hybrid|cloud>
 pin <6-8 digits>
 status
 factory-reset CONFIRM

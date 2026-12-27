@@ -1,4 +1,4 @@
-# HARDWARE_CONNECTIONS — Smart Waste-to-Wealth v4.0
+# HARDWARE_CONNECTIONS — Smart Waste-to-Wealth v1.1.0
 
 > **Status legend** — ✅ CONFIRMED (stated by owner / verified) · 🟡 PROPOSED (design, not yet physically verified) · ❌ NOT VERIFIED (must be measured before exhibition)
 >
@@ -19,11 +19,11 @@ Active pin profile: **`OWNER_2026_12`** (owner-supplied map; wiring 🟡 not yet
 | L298N IN3 (Motor B dir) | 14 | ✅ owner map | ⚠ GPIO14 outputs a short PWM burst at boot — harmless because ENB is pulled down |
 | L298N IN4 (Motor B dir) | 13 | ✅ owner map | OK |
 | L298N ENB (Motor B PWM, Stage 4) | 33 | ✅ owner map | LEDC PWM OK. Add 10 kΩ pulldown |
-| Relay IN1 → water pump (Stage 3) | 18 | ✅ owner map | via 2N2222A interface |
-| Relay IN2 → heat-sim LED (Stage 5) | 19 | ✅ owner map | via 2N2222A interface |
+| Relay IN1 → water pump (Stage 3) | 18 | ✅ owner map | direct active-LOW (`RELAY_GPIO_ACTIVE_HIGH=0`) or via BC547 NPN (`=1`) |
+| Relay IN2 → heat-sim LED (Stage 5) | 19 | ✅ owner map | direct active-LOW (`RELAY_GPIO_ACTIVE_HIGH=0`) or via BC547 NPN (`=1`) |
 | MQ-2 AO (Stage 2) | 35 | ✅ owner map | ADC1_CH7, input-only, works with Wi-Fi on (ADC2 would not) |
 | DHT11 data (Stage 5) | 4 | ✅ owner map | OK (strapping-free in practice; keep pull-up) |
-| Buzzer (active-low module) | 23 | ✅ owner map | via 2N2222A interface |
+| Buzzer (active-low module) | 23 | ✅ owner map | via **BC547** NPN interface (`BUZZER_GPIO_ACTIVE_HIGH=1`) |
 | OLED SDA / SCL | 21 / 22 | ✅ owner map | default I2C pins |
 
 Avoided: GPIO 6–11 (flash), GPIO 0/2/12/15 (strapping), ADC2 pins for analog.
@@ -71,9 +71,9 @@ flowchart LR
   ESP -- "GPIO33 ENB, 14 IN3, 13 IN4" --> L298
   L298 -- "OUT1/OUT2" --> MA["Motor A - Stage 1"]
   L298 -- "OUT3/OUT4" --> MB["Motor B - Stage 4"]
-  ESP -- "GPIO18 via 2N2222A" --> RLY
-  ESP -- "GPIO19 via 2N2222A" --> RLY
-  ESP -- "GPIO23 via 2N2222A" --> BZ
+  ESP -- "GPIO18 (active-LOW / BC547)" --> RLY
+  ESP -- "GPIO19 (active-LOW / BC547)" --> RLY
+  ESP -- "GPIO23 via BC547" --> BZ
   MQ2 -- "AO via 10k/10k divider" --> ESP
   ESP -- "3V3, GPIO4" --> DHT["DHT11"]
   ESP -- "3V3, SDA21, SCL22" --> OLED["1.3in I2C OLED"]
@@ -83,10 +83,10 @@ flowchart LR
   GND --- RLY
 ```
 
-### 3.1 2N2222A low-side interface (used 3×: Relay IN1, Relay IN2, Buzzer I/O)
+### 3.1 BC547 NPN low-side interface (confirmed on Buzzer; optional on Relay IN1/IN2)
 
 ```text
- ESP32 GPIO ──[1 kΩ]──┬──── B  2N2222A
+ ESP32 GPIO ──[1 kΩ]──┬──── B  BC547 (flat face toward you: C - B - E)
                       │        C ─────────── module IN / I/O pin (active-LOW input, module's own pull-up to its 5 V)
                    [10 kΩ]     E ─────────── common GND
                       │
@@ -94,9 +94,9 @@ flowchart LR
 ```
 - GPIO HIGH (3.3 V) → ~2.6 mA base current → transistor saturates → module input pulled LOW → **relay/buzzer ON**.
 - GPIO LOW / floating during boot → 10 kΩ holds base low → transistor OFF → module input pulled HIGH by its own circuit → **OFF**.
-- This **inverts** the logic: firmware uses `RELAY_GPIO_ACTIVE_HIGH=1`, `BUZZER_GPIO_ACTIVE_HIGH=1` (see `config.h`). If you ever wire a module directly (no transistor), set them to 0.
+- This **inverts** the logic: `config.h` currently uses **`BUZZER_GPIO_ACTIVE_HIGH=1`** (BC547 confirmed on 2026-12-24) and **`RELAY_GPIO_ACTIVE_HIGH=0`** (direct active-LOW bench-verified `'r1h'` = OFF on 2026-12-24). **Only** set `RELAY_GPIO_ACTIVE_HIGH=1` if Relay IN1/IN2 are actually driven via BC547 transistors.
 - Why not drive the 5 V module directly? A 3.3 V HIGH often cannot switch off a 5 V opto-input relay module (the opto LED still conducts ~ (5 − 3.3) V), and a floating pin at boot can click the relay. The open-collector stage fixes both and keeps GPIOs at safe 3.3 V levels.
-- **Pinout ❌ verify**: most TO-92 2N2222A/P2N2222A parts are **E-B-C** (flat face toward you, legs down, left→right), but some manufacturers use C-B-E. Confirm with the datasheet or a multimeter diode test (base→emitter and base→collector both ≈ 0.6–0.7 V).
+- **Pinout (BC547, flat face toward you, legs down, left→right):** **`C – B – E`** (Collector – Base – Emitter). Confirm with a multimeter diode test (B→E & B→C ≈ 0.6–0.7 V) before powering.
 - If a buzzer module has **no** onboard pull-up (bare 2-pin active buzzer), wire it high-side: buzzer + to 5 V, buzzer − to the collector (transistor sinks the current directly).
 
 ### 3.2 Relay outputs
@@ -137,13 +137,13 @@ The MQ-2 needs a 24–48 h first burn-in and ~1–3 min warm-up after each power
 | Qty | Part | Where | Status |
 |---|---|---|---|
 | 2 | 10 kΩ | MQ-2 divider (R_top, R_bottom) | required |
-| 3 | 1 kΩ | 2N2222A base resistors (Relay 1, Relay 2, Buzzer) | required |
-| 3 | 10 kΩ | 2N2222A base-to-GND pulldowns | required |
+| 3 | 1 kΩ | BC547 base resistors (Buzzer confirmed; Relay 1/2 if using BC547) | required |
+| 3 | 10 kΩ | BC547 base-to-GND pulldowns | required |
 | 2 | 10 kΩ | ENA and ENB pulldowns to GND | strongly recommended |
 | 1 | 220 Ω | Stage 5 LED series resistor | required |
 | 0–1 | 10 kΩ | DHT11 data pull-up (only bare 4-pin sensor) | conditional |
 | 0–2 | 4.7 kΩ | OLED SDA/SCL pull-ups (only if module lacks them) | conditional |
-| 3 | 2N2222A NPN | relay ×2, buzzer ×1 interfaces | required |
+| 1–3 | **BC547 NPN** (`C-B-E`) | buzzer ×1 (confirmed); relay ×2 if driven via transistor | required |
 | 1 | 1N4007 or 1N5819 | flyback across pump | required |
 | 3 | 100 nF ceramic | across pump, Motor A, Motor B | required |
 | 1 | 470–1000 µF 25 V | L298N 12 V input | required |
@@ -164,7 +164,7 @@ The previous 5 kΩ resistor is no longer needed if you adopt the 10k/10k divider
 |---|---|---|
 | Continuity: no short 12 V↔GND, 5 V↔GND, 3V3↔GND | multimeter, power off | ❌ |
 | Positive rails isolated from each other | multimeter | ❌ |
-| 2N2222A pinout | datasheet / diode test | ❌ |
+| BC547 pinout (C-B-E) | datasheet / diode test | ✅ buzzer / ❌ verify if used on relays |
 | Relay active level & idle state at boot | power relay 5 V only, ESP32 unpowered → relays must stay OFF | ❌ |
 | L298N ENA/ENB jumpers removed, 5V-EN state noted | visual | ❌ |
 | Motor A running / stall current at 12 V | bench supply with current limit | ❌ |

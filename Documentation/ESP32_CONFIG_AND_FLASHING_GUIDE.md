@@ -1,4 +1,4 @@
-# ESP32 Configuration & Flashing Guide — Smart Waste-to-Wealth v4.0.0
+# ESP32 Configuration & Flashing Guide — Smart Waste-to-Wealth v1.1.0
 
 > [!CAUTION]
 > **DO NOT FLASH OR ENERGIZE HARDWARE YET.** A damaged component has been reported and requires physical inspection first. Complete Section 1 of [COMPONENT_TESTING_CHECKLIST.md](COMPONENT_TESTING_CHECKLIST.md) and keep `HW_POWER_BUDGET_VERIFIED=0` until motor currents are measured with a bench supply/multimeter.
@@ -9,8 +9,8 @@
 |---|---|---|
 | `PIN_PROFILE_SPEC_PROVISIONAL` | unset (`OWNER_2026_12` active) | Owner pin map: `ENA=25, IN1=26, IN2=27, IN3=14, IN4=13, ENB=33, R1=18, R2=19, MQ2=35, DHT=4, BZ=23, SDA=21, SCL=22` |
 | `HW_POWER_BUDGET_VERIFIED` | **`0` (locked)** | Blocks simultaneous Stage 1 + Stage 4 motors (`ALL_ON` returns `PARTIAL` skipping Stage 4) |
-| `RELAY_GPIO_ACTIVE_HIGH` | `1` | Matches 2N2222A NPN open-collector inversion (active-LOW 5 V relay module) |
-| `BUZZER_GPIO_ACTIVE_HIGH` | `1` | Matches 2N2222A NPN open-collector inversion (active-LOW 5 V buzzer module) |
+| `RELAY_GPIO_ACTIVE_HIGH` | `0` | Direct active-LOW 5 V relay module (bench-verified `'r1h'` = OFF). Set `1` **only** if wired via a **BC547** NPN inverter |
+| `BUZZER_GPIO_ACTIVE_HIGH` | `1` | Matches **BC547** NPN open-collector inverter (flat face toward you: `C-B-E`; active-LOW 5 V buzzer module) |
 | `MQ2_DIVIDER_RATIO` | `2.0` | Matches 10 kΩ / 10 kΩ voltage divider (`max 2.5 V` at GPIO35). Set `3.0` only if keeping 10 kΩ / 5 kΩ |
 | `DEFAULT_DEVICE_PIN` | `<YOUR_6_TO_8_DIGIT_PIN>` | **Change immediately after first boot** via Serial `pin <6-8 digits>` or `POST /api/pin` |
 | `DEFAULT_SOFTAP_PASS` | `<YOUR_SOFTAP_PASSWORD>` | **Change immediately** for exhibition security |

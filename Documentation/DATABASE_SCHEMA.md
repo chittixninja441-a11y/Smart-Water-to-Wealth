@@ -1,4 +1,4 @@
-# DATABASE_SCHEMA & COMMAND PROTOCOL — Smart Waste-to-Wealth (v4.0)
+# DATABASE_SCHEMA & COMMAND PROTOCOL — Smart Waste-to-Wealth (v1.1.0)
 
 This file is the **single contract** shared by the ESP32 firmware, the Flutter app, and the
 Firebase Realtime Database (RTDB) security rules. Change it first, then change code.
@@ -43,7 +43,7 @@ non-expired command arrives.
 ### 2.1 `meta`
 ```json
 { "deviceId": "w2w-esp32-01", "name": "Smart Waste-to-Wealth Model",
-  "fwVersion": "4.0.0", "board": "esp32dev", "pinProfile": "OWNER_2026_12",
+  "fwVersion": "1.1.0", "board": "esp32dev", "pinProfile": "OWNER_2026_12",
   "bootAt": 1766500000000, "resetReason": "POWERON" }
 ```
 
@@ -167,7 +167,7 @@ Command ID format: `c<epochMs>-<8 lowercase hex>` (regex `^c[0-9]{10,14}-[0-9a-f
 ### 2.10 `heartbeat`
 ```json
 { "seq": 9912, "uptimeMs": 4593000, "ts": 1766500000000, "serverTs": {".sv":"timestamp"},
-  "online": true, "fw": "4.0.0", "mode": "HYBRID", "rssi": -61 }
+  "online": true, "fw": "1.1.0", "mode": "HYBRID", "rssi": -61 }
 ```
 Liveness in the app: the app records **its own local receive time whenever `heartbeat.seq`
 changes**. Live = changed within `3 × telemetryIntervalMs` (min 10 s); Stale telemetry = no
@@ -220,7 +220,7 @@ App-side alerts (not in DB): `DEVICE_OFFLINE`, `COMMAND_TIMEOUT` (no ack within 
   `W2W-Setup-XXXX` (last 4 hex of MAC), WPA2 password from config (default printed on Serial,
   change it).
 - Discovery: UDP broadcast `W2W_DISCOVER_V1` to port **4210** → device unicasts JSON
-  `{"svc":"w2w","deviceId":"...","ip":"...","fw":"4.0.0","name":"...","paired":true}`.
+  `{"svc":"w2w","deviceId":"...","ip":"...","fw":"1.1.0","name":"...","paired":true}`.
   Manual IP entry also supported.
 
 ### 4.1 Pairing (PIN never sent over the network)

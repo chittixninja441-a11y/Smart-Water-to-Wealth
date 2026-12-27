@@ -33,7 +33,7 @@ inline constexpr uint8_t L298N_ENB = 32;   // Motor B PWM enable
 inline constexpr uint8_t L298N_IN3 = 33;   // Motor B direction
 inline constexpr uint8_t L298N_IN4 = 23;   // Motor B direction
 
-// 2-channel 5V relay module (via 2N2222A NPN stage by default)
+// 2-channel 5V relay module (active-LOW direct, or via BC547 NPN inverter)
 inline constexpr uint8_t RELAY_IN1 = 18;   // Channel 1: Stage 3 water pump
 inline constexpr uint8_t RELAY_IN2 = 19;   // Channel 2: Stage 5 heat-sim LED
 
@@ -56,7 +56,7 @@ inline constexpr uint8_t L298N_IN3 = 14;   // Motor B direction (emits brief PWM
 inline constexpr uint8_t L298N_IN4 = 13;   // Motor B direction
 inline constexpr uint8_t L298N_ENB = 33;   // Motor B PWM enable
 
-// 2-channel 5V relay module (via 2N2222A NPN stage by default)
+// 2-channel 5V relay module (active-LOW direct, or via BC547 NPN inverter)
 inline constexpr uint8_t RELAY_IN1 = 18;   // Channel 1: Stage 3 water pump
 inline constexpr uint8_t RELAY_IN2 = 19;   // Channel 2: Stage 5 heat-sim LED
 
@@ -65,7 +65,7 @@ inline constexpr uint8_t MQ2_AO = 35;      // ADC1_CH7 (input-only) via 10k/10k 
 inline constexpr uint8_t DHT11_DATA = 4;   // DHT11 single-wire data
 
 // Indicators & Display
-inline constexpr uint8_t BUZZER = 23;      // Buzzer driver (via 2N2222A NPN stage by default)
+inline constexpr uint8_t BUZZER = 23;      // Buzzer driver (via BC547 NPN C-B-E stage)
 inline constexpr uint8_t OLED_SDA = 21;    // HW I2C SDA
 inline constexpr uint8_t OLED_SCL = 22;    // HW I2C SCL
 #endif

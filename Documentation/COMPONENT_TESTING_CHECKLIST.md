@@ -1,4 +1,4 @@
-# Component-by-Component Hardware Testing Checklist — v4.0.0
+# Component-by-Component Hardware Testing Checklist — v1.1.0
 
 > [!CAUTION]
 > **All tests below start as `NOT PERFORMED`.** Do not mark any item `PASS` without an actual physical measurement or observation. Never energize actuators before completing Section 1 (damaged component inspection) and Section 2 (power & isolation checks).
@@ -11,7 +11,7 @@ Date: ____________ · Inspector: ____________ · Ambient Temp: ______ °C
 
 | # | Check | Action / Criterion | Result | Notes |
 |---|---|---|---|---|
-| 1.1 | Identify damaged part | Visually inspect ESP32, L298N, relay module, MQ-2, DHT11, OLED, buzzer, pump, LED, 2N2222A transistors, adapters for burns, cracks, bulging caps, melted insulation, or smell | `[ ] PASS  [ ] FAIL` | |
+| 1.1 | Identify damaged part | Visually inspect ESP32, L298N, relay module, MQ-2, DHT11, OLED, buzzer, pump, LED, **BC547** transistors, adapters for burns, cracks, bulging caps, melted insulation, or smell | `[ ] PASS  [ ] FAIL` | |
 | 1.2 | Quarantine / replace | Remove any damaged component from circuit; replace before any power test | `[ ] PASS  [ ] FAIL` | |
 | 1.3 | Board/track inspection | Check breadboard & jumpers for melted holes or loose pins; confirm NO motor/pump current passes through breadboard | `[ ] PASS  [ ] FAIL` | |
 | 1.4 | Adapter labels | Record actual rated V/A on 12 V adapter, ASUS 5 V adapter, and relay/pump 5 V adapter | `[ ] PASS  [ ] FAIL` | |
@@ -26,7 +26,7 @@ Date: ____________ · Inspector: ____________ · Ambient Temp: ______ °C
 | 2.4 | ESP32 3V3 ↔ GND resistance | No short | ______ Ω | `[ ] PASS  [ ] FAIL` |
 | 2.5 | Isolation between positive rails | 12 V+, ASUS 5 V+, Relay 5 V+, USB 5 V+, 3V3 all open to each other | ______ | `[ ] PASS  [ ] FAIL` |
 | 2.6 | Common star ground | ESP32, L298N, ASUS 5 V, Relay 5 V GNDs all < 0.5 Ω to star terminal | ______ Ω | `[ ] PASS  [ ] FAIL` |
-| 2.7 | 2N2222A pinout (×3) | Diode test confirms E-B-C (or datasheet match); B→E & B→C ≈ 0.6–0.7 V | ______ V | `[ ] PASS  [ ] FAIL` |
+| 2.7 | **BC547** pinout (NPN) | Flat face toward you: **C-B-E**; diode test confirms B→E & B→C ≈ 0.6–0.7 V | ______ V | `[ ] PASS  [ ] FAIL` |
 | 2.8 | L298N jumpers | ENA & ENB jumpers **removed**; 5V-EN jumper verified; onboard +5V terminal **unconnected** | — | `[ ] PASS  [ ] FAIL` |
 | 2.9 | Resistor values verified | 2× 10 kΩ (MQ-2 divider), 3× 1 kΩ (base), 3× 10 kΩ (base pulldown), 2× 10 kΩ (ENA/ENB pulldown), 1× 220 Ω (LED) | — | `[ ] PASS  [ ] FAIL` |
 | 2.10 | Flyback diode & caps | 1N4007/1N5819 across pump (band → +5 V); 100 nF on motors/pump; bulk caps on 12 V & 5 V rails | — | `[ ] PASS  [ ] FAIL` |
@@ -36,7 +36,7 @@ Date: ____________ · Inspector: ____________ · Ambient Temp: ______ °C
 | # | Check | Expected | Observed | Result |
 |---|---|---|---|---|
 | 3.1 | USB connect (bare board) | Detected as CH340 COM port; no excessive heat | COM____ | `[ ] PASS  [ ] FAIL` |
-| 3.2 | Flash firmware & open Serial 115200 | Prints `FW 4.0.0`, `Pin profile: OWNER_2026_12`, no brownout/panic loop | — | `[ ] PASS  [ ] FAIL` |
+| 3.2 | Flash firmware & open Serial 115200 | Prints `v1.1.0`, `Pin profile: OWNER_2026_12`, no brownout/panic loop | — | `[ ] PASS  [ ] FAIL` |
 | 3.3 | Idle boot GPIO levels | GPIO 18, 19, 23, 25, 33 stay LOW (`0 V`); no relay/motor trigger | ______ V | `[ ] PASS  [ ] FAIL` |
 | 3.4 | GPIO14 boot pulse note | Confirm ENB pulldown prevents any motor B movement during reset | — | `[ ] PASS  [ ] FAIL` |
 | 3.5 | Wi-Fi SoftAP & STA | SoftAP `W2W-Setup-XXXX` appears; STA connects; NTP syncs; `[CLOUD] Bootstrap complete` | — | `[ ] PASS  [ ] FAIL` |
@@ -56,7 +56,7 @@ Date: ____________ · Inspector: ____________ · Ambient Temp: ______ °C
 | # | Component | Procedure | Expected | Observed | Result |
 |---|---|---|---|---|---|
 | 5.1 | **Relay idle safety** | Power relay 5 V only with ESP32 unplugged / resetting | Both relays stay **OFF** (LEDs dark) | — | `[ ] PASS  [ ] FAIL` |
-| 5.2 | **Relay Ch. 1 (GPIO18)** | Toggle Stage 3 ON/OFF from app | Clean click ON/OFF via 2N2222A; ack `EXECUTED` | — | `[ ] PASS  [ ] FAIL` |
+| 5.2 | **Relay Ch. 1 (GPIO18)** | Toggle Stage 3 ON/OFF from app | Clean click ON/OFF (`RELAY_GPIO_ACTIVE_HIGH=0` direct or `=1` via BC547); ack `EXECUTED` | — | `[ ] PASS  [ ] FAIL` |
 | 5.3 | **Relay Ch. 2 (GPIO19)** | Toggle Stage 5 ON/OFF from app | Clean click ON/OFF; heat-sim **LED + 220 Ω** lights safely (~13.6 mA) | ______ mA | `[ ] PASS  [ ] FAIL` |
 | 5.4 | **Buzzer (GPIO23)** | Startup chirp, Controls `Buzzer ON/Unmute`, `Mute 30s`, `Buzzer OFF (5m)` | Audible patterns distinct; mute silences; E-STOP auto-unmutes | — | `[ ] PASS  [ ] FAIL` |
 
