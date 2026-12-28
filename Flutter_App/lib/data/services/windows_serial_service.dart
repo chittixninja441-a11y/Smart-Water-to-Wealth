@@ -39,6 +39,8 @@ class WindowsSerialService {
   final _stateController = StreamController<bool>.broadcast();
 
   Process? _process;
+  Directory? _txDir;
+  int _txSeq = 0;
   StreamSubscription<String>? _stdoutSub;
   StreamSubscription<String>? _stderrSub;
   Future<void> _txChain = Future<void>.value();
@@ -139,11 +141,24 @@ class WindowsSerialService {
     await _disconnectInternal();
     if (_disposed || token != _sessionToken) return;
 
+    final txDir = await Directory.systemTemp.createTemp('w2w_serial_');
+    if (_disposed || token != _sessionToken) {
+      try {
+        await txDir.delete(recursive: true);
+      } catch (_) {}
+      return;
+    }
+    _txDir = txDir;
+    _txSeq = 0;
+    final escapedTxDir = txDir.path.replaceAll("'", "''");
     final dtrFlag = enableDtrRts ? r'$true' : r'$false';
+    // Uses a temp command queue directory instead of Console.In.ReadLineAsync()
+    // because ReadLineAsync() blocks synchronously on redirected stdin in
+    // Windows PowerShell 5.1 (.NET Framework SyncTextReader), freezing RX logs.
     final script = '''
 \$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+\$txDir = '$escapedTxDir'
 try {
   \$port = New-Object System.IO.Ports.SerialPort '$normalizedPort', $safeBaud, 'None', 8, 'One'
   \$port.Encoding = [System.Text.Encoding]::UTF8
@@ -156,10 +171,10 @@ try {
   [Console]::Out.WriteLine('__W2W_OPENED__')
   [Console]::Out.Flush()
 
-  \$stdinTask = [Console]::In.ReadLineAsync()
   \$buf = New-Object System.Text.StringBuilder
   \$maxBuf = 8192
-  while (\$port.IsOpen) {
+  \$stop = \$false
+  while (\$port.IsOpen -and -not \$stop) {
     try {
       \$chunk = \$port.ReadExisting()
       if (\$chunk -and \$chunk.Length -gt 0) {
@@ -190,18 +205,29 @@ try {
       exit 2
     }
 
-    if (\$stdinTask.IsCompleted) {
-      \$cmd = \$stdinTask.Result
-      if (\$null -eq \$cmd -or \$cmd -eq '__W2W_QUIT__') {
-        break
-      }
-      if (\$cmd.Length -gt 0) {
-        try { \$port.WriteLine(\$cmd) } catch {
-          [Console]::Error.WriteLine("WRITE_ERR: \$_")
-          [Console]::Error.Flush()
+    if (Test-Path -LiteralPath \$txDir) {
+      \$files = Get-ChildItem -LiteralPath \$txDir -Filter '*.cmd' -File -ErrorAction SilentlyContinue | Sort-Object Name
+      foreach (\$f in \$files) {
+        \$cmd = ''
+        try {
+          \$cmd = [System.IO.File]::ReadAllText(\$f.FullName, [System.Text.Encoding]::UTF8).TrimEnd("`r", "`n")
+        } catch {
+        } finally {
+          Remove-Item -LiteralPath \$f.FullName -Force -ErrorAction SilentlyContinue
+        }
+        if (\$cmd -eq '__W2W_QUIT__') {
+          \$stop = \$true
+          break
+        }
+        if (\$cmd.Length -gt 0) {
+          try { \$port.WriteLine(\$cmd) } catch {
+            [Console]::Error.WriteLine("WRITE_ERR: \$_")
+            [Console]::Error.Flush()
+          }
         }
       }
-      \$stdinTask = [Console]::In.ReadLineAsync()
+    } else {
+      break
     }
     Start-Sleep -Milliseconds 25
   }
@@ -285,6 +311,16 @@ try {
     }
   }
 
+  Future<void> _writeTxCommand(String line) async {
+    final dir = _txDir;
+    if (dir == null) throw StateError('TX queue not ready');
+    final seq = (++_txSeq).toString().padLeft(8, '0');
+    final tmp = File('${dir.path}${Platform.pathSeparator}$seq.tmp');
+    final dst = '${dir.path}${Platform.pathSeparator}$seq.cmd';
+    await tmp.writeAsString(line, flush: true);
+    await tmp.rename(dst);
+  }
+
   Future<void> sendLine(String command) {
     final next = _txChain.then((_) async {
       final proc = _process;
@@ -294,8 +330,7 @@ try {
       }
       final clean = command.replaceAll('\r', '').replaceAll('\n', '');
       try {
-        proc.stdin.writeln(clean);
-        await proc.stdin.flush();
+        await _writeTxCommand(clean);
         _emit(
           SerialLogLine(
             timestamp: DateTime.now(),
@@ -322,15 +357,20 @@ try {
     if (proc != null) {
       try {
         await _txChain;
-        proc.stdin.writeln('__W2W_QUIT__');
-        await proc.stdin.flush();
-        await proc.stdin.close();
+        await _writeTxCommand('__W2W_QUIT__');
       } catch (_) {}
       try {
-        await proc.exitCode.timeout(const Duration(milliseconds: 500));
+        await proc.exitCode.timeout(const Duration(milliseconds: 800));
       } catch (_) {
         proc.kill();
       }
+    }
+    final dir = _txDir;
+    _txDir = null;
+    if (dir != null) {
+      try {
+        await dir.delete(recursive: true);
+      } catch (_) {}
     }
     await _stdoutSub?.cancel();
     await _stderrSub?.cancel();

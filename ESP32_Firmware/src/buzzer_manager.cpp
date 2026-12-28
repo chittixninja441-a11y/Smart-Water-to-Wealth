@@ -14,6 +14,7 @@ constexpr uint32_t kGasSteps[] = {100u, 100u};
 constexpr uint32_t kTempSteps[] = {600u, 400u, 600u, 400u};  // double pulse / 2 s
 constexpr uint32_t kEmergencySteps[] = {120u, 120u, 120u, 120u, 120u, 2400u};  // triple / 3 s
 constexpr uint32_t kFaultSteps[] = {80u, 7920u};  // single 80 ms chirp / 8 s
+constexpr uint32_t kThankYouSteps[] = {55u, 65u, 55u, 65u, 85u};  // tin-tin-tin
 constexpr uint32_t kMaxTestDurationMs = 5000u;
 }  // namespace
 
@@ -36,6 +37,7 @@ void BuzzerManager::begin() {
   testActive_ = false;
   testUntilMs_ = 0;
   startupActive_ = false;
+  thankYouActive_ = false;
   silenced_ = false;
   stepIndex_ = 0;
 }
@@ -50,6 +52,7 @@ void BuzzerManager::playStartup(uint32_t nowMonoMs) {
 bool BuzzerManager::chirpOnce(uint32_t durationMs, uint32_t nowMonoMs) {
   if (isRealAlarmPattern(pattern_) || testActive_) return false;
   if (durationMs == 0 || durationMs > 100u) durationMs = 50u;
+  thankYouActive_ = false;
   startupActive_ = true;
   startupStartMs_ = nowMonoMs;
   startupDurMs_ = durationMs;
@@ -57,8 +60,23 @@ bool BuzzerManager::chirpOnce(uint32_t durationMs, uint32_t nowMonoMs) {
   return true;
 }
 
+bool BuzzerManager::playThankYou(uint32_t nowMonoMs) {
+  if (isRealAlarmPattern(pattern_) || testActive_ || startupActive_ ||
+      isSilenced(nowMonoMs)) {
+    return false;
+  }
+  thankYouActive_ = true;
+  thankYouStepStartMs_ = nowMonoMs;
+  thankYouStepIdx_ = 0;
+  writePin(true);
+  return true;
+}
+
 void BuzzerManager::setPattern(BuzzerPattern p, uint32_t nowMonoMs) {
-  // Real alarms always preempt an active buzzer test immediately.
+  // Real alarms always preempt an active buzzer test or thank-you chime immediately.
+  if (isRealAlarmPattern(p) && thankYouActive_) {
+    thankYouActive_ = false;
+  }
   if (isRealAlarmPattern(p) && testActive_) {
     testActive_ = false;
     testPattern_ = BuzzerPattern::NONE;
@@ -109,6 +127,7 @@ void BuzzerManager::startTest(BuzzerPattern pattern, uint32_t durationMs,
   if (isRealAlarmPattern(pattern_)) {
     return;  // Refuse preview while real alarm is active.
   }
+  thankYouActive_ = false;
   if (durationMs == 0 || durationMs > kMaxTestDurationMs) {
     durationMs = kMaxTestDurationMs;
   }
@@ -179,6 +198,30 @@ void BuzzerManager::update(uint32_t nowMonoMs) {
       writePin(shouldSound);
     }
     return;
+  }
+
+  if (thankYouActive_) {
+    if (isRealAlarmPattern(pattern_) || testActive_ || silenced_) {
+      thankYouActive_ = false;
+      writePin(testActive_ || (pattern_ != BuzzerPattern::NONE && !silenced_));
+    } else {
+      constexpr uint8_t kCount =
+          sizeof(kThankYouSteps) / sizeof(kThankYouSteps[0]);
+      const int32_t el = static_cast<int32_t>(nowMonoMs - thankYouStepStartMs_);
+      if (el >= static_cast<int32_t>(kThankYouSteps[thankYouStepIdx_])) {
+        thankYouStepIdx_++;
+        if (thankYouStepIdx_ >= kCount) {
+          thankYouActive_ = false;
+          patternStartMs_ = nowMonoMs;
+          stepIndex_ = 0;
+          writePin(pattern_ != BuzzerPattern::NONE && !silenced_);
+        } else {
+          thankYouStepStartMs_ = nowMonoMs;
+          writePin((thankYouStepIdx_ % 2) == 0);
+        }
+      }
+      return;
+    }
   }
 
   const BuzzerPattern activePattern = testActive_ ? testPattern_ : pattern_;

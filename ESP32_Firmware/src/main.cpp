@@ -320,6 +320,7 @@ void handleSerialCommand(char* line) {
     if (rating < 1) rating = 1;
     if (rating > 5) rating = 5;
     gOled.showFeedbackReaction(name, static_cast<uint8_t>(rating), millis(), 8000u);
+    gBuzzer.playThankYou(millis());
     Serial.printf("[CLI] OLED feedback popup triggered: '%s' (%d/5) for 8s\n", name, rating);
   } else if (strEq(argv[0], "wifi")) {
     if (argc < 2) {
@@ -724,7 +725,9 @@ void loop() {
     char fbName[28] = "";
     uint8_t fbRating = 5;
     if (gCloud.consumePendingFeedback(fbName, sizeof(fbName), fbRating)) {
-      gOled.showFeedbackReaction(fbName, fbRating, millis(), 8000u);
+      const uint32_t fbMs = millis();
+      gOled.showFeedbackReaction(fbName, fbRating, fbMs, 8000u);
+      gBuzzer.playThankYou(fbMs);
       Serial.printf("[OLED] Showing feedback popup: '%s' (%u/5) for 8s\n",
                     fbName, static_cast<unsigned>(fbRating));
     }

@@ -17,6 +17,9 @@ class BuzzerManager {
   void playStartup(uint32_t nowMonoMs);
   // Safe single non-blocking chirp (clamped to <= 100ms); ignored if a real alarm is active.
   bool chirpOnce(uint32_t durationMs, uint32_t nowMonoMs);
+  // Short joyful "tin-tin-tin" triple-chirp for exhibition feedback; respects
+  // mute and is immediately preempted by any real GAS/TEMP/EMERGENCY alarm.
+  bool playThankYou(uint32_t nowMonoMs);
   void setPattern(BuzzerPattern pattern, uint32_t nowMonoMs);
   void silence(uint32_t durationS, uint32_t nowMonoMs);
   void clearSilence();
@@ -46,6 +49,9 @@ class BuzzerManager {
   bool startupActive_ = false;
   uint32_t startupStartMs_ = 0;
   uint32_t startupDurMs_ = 60u;
+  bool thankYouActive_ = false;
+  uint32_t thankYouStepStartMs_ = 0;
+  uint8_t thankYouStepIdx_ = 0;
   bool silenced_ = false;
   uint32_t silenceUntilMs_ = 0;
 };
