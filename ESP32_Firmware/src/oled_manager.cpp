@@ -642,6 +642,33 @@ void OledManager::drawEyesPage(uint32_t nowMonoMs) {
   drawRoundedEye(lcx, cy, lw, lh, 10);
   drawRoundedEye(rcx, cy, rw, rh, 10);
 
+  // Moving dark pupils + bright white sparkle dot (catchlight) so eyes look
+  // genuinely alive and expressive while looking around.
+  if (eyes_.curHappy < 0.35f && blinkScale > 0.45f) {
+    auto drawPupil = [&](int ecx, int ew, int eh, bool isWinked) {
+      if (isWinked || eh < 14) return;
+      const int maxPx = (ew / 2) - 8;
+      const int maxPy = (eh / 2) - 8;
+      int pDx = static_cast<int>(eyes_.curX * 0.45f);
+      int pDy = static_cast<int>(eyes_.curY * 0.45f);
+      if (pDx > maxPx) pDx = maxPx > 0 ? maxPx : 0;
+      if (pDx < -maxPx) pDx = maxPx > 0 ? -maxPx : 0;
+      if (pDy > maxPy) pDy = maxPy > 0 ? maxPy : 0;
+      if (pDy < -maxPy) pDy = maxPy > 0 ? -maxPy : 0;
+      const int pr = (eyes_.expr == 4u) ? 6 : 7;
+      const int pcx = ecx + pDx;
+      const int pcy = cy + pDy + (eyes_.expr == 5u ? 2 : 0);
+      u8_->setDrawColor(0);
+      u8_->drawDisc(pcx, pcy, pr);
+      u8_->setDrawColor(1);
+      // Crisp specular catchlight dot inside the pupil
+      u8_->drawDisc(pcx - 2, pcy - 2, 2);
+      u8_->drawPixel(pcx + 3, pcy + 3);
+    };
+    drawPupil(lcx, lw, lh, eyes_.expr == 3u);
+    drawPupil(rcx, rw, rh, false);
+  }
+
   // Happy ^ ^ smiling lower-lid cutouts
   if (eyes_.curHappy > 0.15f && blinkScale > 0.45f) {
     u8_->setDrawColor(0);
@@ -724,6 +751,20 @@ void OledManager::drawMoodEyes(uint8_t mood, uint32_t nowMonoMs) {
     const int lx = lcx - ew / 2;
     const int rx = rcx - ew / 2;
     const int ey = cy - eh / 2;
+    // Glaring / sad pupils + tiny sparkle dot
+    if (eh >= 14) {
+      const int pr = (mood == 2u) ? 4 : 5;
+      const int pDx = (dx > 2) ? 3 : ((dx < -2) ? -3 : 0);
+      const int pDy = (mood == 2u) ? 2 : 3;
+      u8_->setDrawColor(0);
+      u8_->drawDisc(lcx + pDx, cy + pDy, pr);
+      u8_->drawDisc(rcx + pDx, cy + pDy, pr);
+      u8_->setDrawColor(1);
+      u8_->drawPixel(lcx + pDx - 1, cy + pDy - 1);
+      u8_->drawPixel(lcx + pDx, cy + pDy - 1);
+      u8_->drawPixel(rcx + pDx - 1, cy + pDy - 1);
+      u8_->drawPixel(rcx + pDx, cy + pDy - 1);
+    }
     u8_->setDrawColor(0);
     if (mood == 2u) {
       // Fierce angry inward-slanting eyebrow cutouts

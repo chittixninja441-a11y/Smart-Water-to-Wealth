@@ -1492,6 +1492,29 @@ class _RoboEyesPainter extends CustomPainter {
     drawEye(lcx, lw, lh);
     drawEye(rcx, rw, rh);
 
+    // Moving dark pupils + bright catchlight sparkle dot (matches ESP32 OLED)
+    if (!happy && blinkScale > 0.45) {
+      void drawPupil(double ecx, double w, double h, bool isWinked) {
+        if (isWinked || h < 14) return;
+        final maxPx = ((w / 2) - 8).clamp(0.0, 20.0);
+        final maxPy = ((h / 2) - 8).clamp(0.0, 20.0);
+        final pDx = (gx * 0.45).clamp(-maxPx, maxPx);
+        final pDy = (gy * 0.45).clamp(-maxPy, maxPy);
+        final pcx = ecx + pDx * sx;
+        final pcy = cy + pDy * sy;
+        final pr = 7.0 * (sx < sy ? sx : sy);
+        canvas.drawCircle(Offset(pcx, pcy), pr, cutout);
+        canvas.drawCircle(
+          Offset(pcx - 2.0 * sx, pcy - 2.0 * sy),
+          2.0 * (sx < sy ? sx : sy),
+          fg,
+        );
+      }
+
+      drawPupil(lcx, lw, lh, wink);
+      drawPupil(rcx, rw, rh, false);
+    }
+
     if (happy && blinkScale > 0.45) {
       canvas.drawCircle(
         Offset(lcx, cy + (lh * 0.5) * sy),
