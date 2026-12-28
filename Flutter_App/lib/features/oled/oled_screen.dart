@@ -118,6 +118,18 @@ class _OledScreenState extends ConsumerState<OledScreen> {
   }
 
   Future<void> _sendMode(DisplayMode mode, {String? text, int? durationS}) async {
+    final disabledOled = ref.read(appPreferencesProvider).disabledOledModes;
+    if (disabledOled.contains(mode.wireValue)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            '${mode.label} is disabled in Settings → OLED Display Controls.',
+          ),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
     final team = ref.read(appPreferencesProvider).teamMembers;
     final dur = durationS ?? _durationS.round();
     final rawText = text ?? _textCtrl.text;
@@ -176,9 +188,12 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     final snap =
         ref.watch(deviceSnapshotProvider).value ?? const DeviceSnapshot();
     final role = ref.watch(authControllerProvider).effectiveRole;
-    final teamMembers = ref.watch(
-      appPreferencesProvider.select((p) => p.teamMembers),
+    final (teamMembers, disabledOledModes) = ref.watch(
+      appPreferencesProvider.select((p) => (p.teamMembers, p.disabledOledModes)),
     );
+    if (disabledOledModes.contains(_selectedMode.wireValue)) {
+      _selectedMode = DisplayMode.auto;
+    }
     final appVersion =
         ref.watch(appVersionProvider).value ?? AppConfig.appVersionFallback;
     final display = snap.display;
@@ -253,6 +268,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
               pending: pending,
               textValid: textValid,
               teamMembers: teamMembers,
+              disabledOledModes: disabledOledModes,
               teamVisibleOnOled: teamVisibleOnOled,
               ack: ack,
             );
@@ -541,6 +557,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     required bool pending,
     required bool textValid,
     required List<String> teamMembers,
+    required Set<String> disabledOledModes,
     required bool teamVisibleOnOled,
     required CommandAck? ack,
   }) {
@@ -565,20 +582,23 @@ class _OledScreenState extends ConsumerState<OledScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Mode selector chips
+          // Mode selector chips (respects Settings → OLED Display Controls)
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: DisplayMode.values.map((m) {
-              return ChoiceChip(
-                label: Text(m.label),
-                selected: _selectedMode == m,
-                onSelected: (_) => setState(() {
-                  _selectedMode = m;
-                  if (m == DisplayMode.team) _teamPreviewPage = 0;
-                }),
-              );
-            }).toList(),
+            children: DisplayMode.values
+                .where((m) => !disabledOledModes.contains(m.wireValue))
+                .map((m) {
+                  return ChoiceChip(
+                    label: Text(m.label),
+                    selected: _selectedMode == m,
+                    onSelected: (_) => setState(() {
+                      _selectedMode = m;
+                      if (m == DisplayMode.team) _teamPreviewPage = 0;
+                    }),
+                  );
+                })
+                .toList(),
           ),
           const SizedBox(height: 14),
 
@@ -598,30 +618,32 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                     : const Icon(Icons.send_rounded, size: 18),
                 label: Text(pending ? 'Sending...' : 'Send to OLED'),
               ),
-              OutlinedButton.icon(
-                key: const Key('oled_show_team_button'),
-                onPressed: (roleCanControl && snap.isLive && !pending)
-                    ? () => _sendMode(DisplayMode.team, text: '')
-                    : null,
-                icon: Icon(
-                  Icons.groups_rounded,
-                  size: 18,
-                  color: teamVisibleOnOled ? AppColors.gold : null,
+              if (!disabledOledModes.contains(DisplayMode.team.wireValue))
+                OutlinedButton.icon(
+                  key: const Key('oled_show_team_button'),
+                  onPressed: (roleCanControl && snap.isLive && !pending)
+                      ? () => _sendMode(DisplayMode.team, text: '')
+                      : null,
+                  icon: Icon(
+                    Icons.groups_rounded,
+                    size: 18,
+                    color: teamVisibleOnOled ? AppColors.gold : null,
+                  ),
+                  label: Text(
+                    teamVisibleOnOled
+                        ? 'Team Shown on OLED'
+                        : 'Show Team on OLED',
+                  ),
                 ),
-                label: Text(
-                  teamVisibleOnOled
-                      ? 'Team Shown on OLED'
-                      : 'Show Team on OLED',
+              if (!disabledOledModes.contains(DisplayMode.logo.wireValue))
+                OutlinedButton.icon(
+                  key: const Key('oled_restore_logo_button'),
+                  onPressed: (roleCanControl && snap.isLive && !pending)
+                      ? () => _sendMode(DisplayMode.logo, text: '', durationS: 0)
+                      : null,
+                  icon: const Icon(Icons.eco_rounded, size: 18),
+                  label: const Text('LCIT Logo'),
                 ),
-              ),
-              OutlinedButton.icon(
-                key: const Key('oled_restore_logo_button'),
-                onPressed: (roleCanControl && snap.isLive && !pending)
-                    ? () => _sendMode(DisplayMode.logo, text: '', durationS: 0)
-                    : null,
-                icon: const Icon(Icons.eco_rounded, size: 18),
-                label: const Text('LCIT Logo'),
-              ),
             ],
           ),
           const SizedBox(height: 14),

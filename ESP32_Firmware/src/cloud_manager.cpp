@@ -282,6 +282,7 @@ void CloudManager::applyPendingSessionReset() {
   metaBootAtSynced_ = false;
   lastPollMs_ = 0;
   lastWifiSecretPollMs_ = 0;
+  lastFeedbackPollMs_ = 0;
   netRetry_.reset();
   nextNetAttemptMs_ = 0;
   nextHeapAttemptMs_ = 0;
@@ -319,8 +320,6 @@ void CloudManager::resetTlsSocket() {
 }
 
 void CloudManager::recordNetSuccess() {
-  lastPollMs_ = 0;
-  lastWifiSecretPollMs_ = 0;
   netRetry_.reset();
   nextNetAttemptMs_ = 0;
   if (shared_) {
@@ -636,6 +635,7 @@ bool CloudManager::signIn(const CloudCredentials& creds) {
   authBackoffMs_ = 5000u;
   lastPollMs_ = 0;
   lastWifiSecretPollMs_ = 0;
+  lastFeedbackPollMs_ = 0;
   netRetry_.reset();
   Serial.println("[CLOUD] Authenticated with Firebase Identity Toolkit");
   return true;
@@ -804,7 +804,7 @@ bool CloudManager::pollAdminWifiSecret(const CloudCredentials& creds) {
                "/wifi.json?auth=" + idToken_;
   int code = -1;
   String resp;
-  if (!httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp)) {
+  if (!httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp, false)) {
     return false;
   }
   if (resp.length() == 0 || resp == "null") {
@@ -853,10 +853,16 @@ bool CloudManager::pollLatestFeedback(const CloudCredentials& creds) {
                idToken_;
   int code = -1;
   String resp;
-  if (!httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp)) {
+  const bool ok =
+      httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp, false);
+  if (!ok) {
+    Serial.printf("[FB] Poll failed HTTP %d resp=%.80s\n", code, resp.c_str());
     return false;
   }
   if (resp.length() == 0 || resp == "null") {
+    if (!feedbackSeeded_) {
+      Serial.println("[FB] Seeded (no entries yet)");
+    }
     feedbackSeeded_ = true;
     return false;
   }
@@ -864,6 +870,8 @@ bool CloudManager::pollLatestFeedback(const CloudCredentials& creds) {
   JsonDocument doc;
   if (deserializeJson(doc, resp) != DeserializationError::Ok ||
       !doc.is<JsonObject>()) {
+    Serial.printf("[FB] JSON parse error HTTP %d resp=%.80s\n", code,
+                  resp.c_str());
     return false;
   }
   JsonObject obj = doc.as<JsonObject>();
@@ -879,6 +887,7 @@ bool CloudManager::pollLatestFeedback(const CloudCredentials& creds) {
   if (!feedbackSeeded_) {
     copyStr(lastFeedbackKey_, sizeof(lastFeedbackKey_), key);
     feedbackSeeded_ = true;
+    Serial.printf("[FB] Seeded latest key='%s'\n", lastFeedbackKey_);
     return false;
   }
   if (strcmp(key, lastFeedbackKey_) == 0) {
@@ -1094,6 +1103,7 @@ bool CloudManager::pushUrgentDirtyNodes(const CloudCredentials& creds,
   // Put back non-urgent flags immediately; only send reportedState & emergency here.
   if (df.settings) shared_->requeueSettingsDirty();
   if (df.display) shared_->requeueDisplayDirty();
+  if (df.diag) shared_->requeueDiagDirty();
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
     if (df.alerts[i]) shared_->requeueAlertDirty(static_cast<AlertType>(i));
   }
@@ -1404,8 +1414,9 @@ void CloudManager::taskLoop() {
       nextNetAttemptMs_ = 0;
       nextHeapAttemptMs_ = 0;
       lastPollMs_ = 0;
-  lastWifiSecretPollMs_ = 0;
-  netRetry_.reset();
+      lastWifiSecretPollMs_ = 0;
+      lastFeedbackPollMs_ = 0;
+      netRetry_.reset();
       if (state_ != CloudState::CONNECTING) {
         resetTlsSocket();
         setState(CloudState::CONNECTING);
@@ -1492,6 +1503,7 @@ void CloudManager::taskLoop() {
       lastTelemetryMs_ =
           tNow - static_cast<uint32_t>(settings.telemetryIntervalMs);
       lastHeartbeatMs_ = tNow;
+      lastFeedbackPollMs_ = tNow - 8000u;
     }
 
     // One-time update of meta.bootAt if NTP synced after initial bootstrap.

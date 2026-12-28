@@ -24,6 +24,7 @@ import '../domain/models/auth_session.dart';
 import '../domain/models/command_ack.dart';
 import '../domain/models/connection_status.dart';
 import '../domain/models/device_snapshot.dart';
+import '../domain/models/display_state.dart';
 import '../domain/models/feedback_entry.dart';
 import '../domain/models/paired_device.dart';
 
@@ -109,6 +110,18 @@ class AppPreferencesNotifier extends Notifier<AppPreferences> {
     state = state.copyWith(
       bandwidthTotalBytes: state.bandwidthTotalBytes + delta,
     );
+  }
+
+  Future<void> setOledModeEnabled(DisplayMode mode, bool enabled) async {
+    final next = {...state.disabledOledModes};
+    if (enabled) {
+      next.remove(mode.wireValue);
+    } else {
+      next.add(mode.wireValue);
+    }
+    final frozen = Set<String>.unmodifiable(next);
+    await _store.saveDisabledOledModes(frozen);
+    state = state.copyWith(disabledOledModes: frozen);
   }
 }
 

@@ -177,8 +177,15 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
     fbUntilMs_ = 0u;
   }
 
-  const bool fastAnim =
-      (displayState.mode == DisplayMode::EYES) || criticalOverride || fbActive;
+  const bool welcomeActive =
+      (welcomeUntilMs_ != 0u) &&
+      (static_cast<int32_t>(nowMonoMs - welcomeUntilMs_) < 0);
+  if (welcomeUntilMs_ != 0u && !welcomeActive) {
+    welcomeUntilMs_ = 0u;
+  }
+
+  const bool fastAnim = (displayState.mode == DisplayMode::EYES) ||
+                        criticalOverride || fbActive || welcomeActive;
   const uint32_t refreshMs =
       fastAnim ? (clockHz_ >= 400000u ? 55u : 110u) : OLED_REFRESH_MS;
   if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < refreshMs) {
@@ -470,8 +477,15 @@ void OledManager::showFeedbackReaction(const char* name, uint8_t rating,
     snprintf(fbName_, sizeof(fbName_), "Friend");
   }
   fbRating_ = (rating < 1) ? 1 : ((rating > 5) ? 5 : rating);
+  fbStartMs_ = nowMonoMs;
   fbUntilMs_ = nowMonoMs + durationMs;
   // Reset draw throttle so reaction pops up immediately.
+  lastDrawMs_ = nowMonoMs - 500u;
+}
+
+void OledManager::showWelcomeScreen(uint32_t nowMonoMs, uint32_t durationMs) {
+  welcomeStartMs_ = nowMonoMs;
+  welcomeUntilMs_ = nowMonoMs + durationMs;
   lastDrawMs_ = nowMonoMs - 500u;
 }
 
@@ -546,61 +560,102 @@ void OledManager::drawLaserAngryEyes(uint32_t nowMonoMs, int cy, int ew,
 }
 
 void OledManager::drawFeedbackPage(uint32_t nowMonoMs) {
-  // Top inverted bar
-  u8_->drawBox(0, 0, 128, 12);
-  u8_->setDrawColor(0);
-  u8_->setFont(u8g2_font_6x10_tf);
-  const char* hdr = "THANK YOU!";
-  u8_->drawStr((128 - u8_->getStrWidth(hdr)) / 2, 10, hdr);
+  // Single clean birthday-style pop-up animation: ONLY "THANK YOU!" + visitor name.
+  // Zero eyes, zero stars, zero clutter, zero heap.
+  const uint32_t elapsed = static_cast<uint32_t>(nowMonoMs - fbStartMs_);
+  const uint32_t total = static_cast<uint32_t>(fbUntilMs_ - fbStartMs_);
+
   u8_->setDrawColor(1);
 
-  // Star-mapped mood eyes in y=14..39
-  if (fbRating_ >= 4u) {
-    // Happy smiling ^ ^ eyes with joyful bounce
-    const int by = ((nowMonoMs / 240u) & 1u) ? 0 : -1;
-    drawRoundedEye(40, 27 + by, 28, 22, 7);
-    drawRoundedEye(88, 27 + by, 28, 22, 7);
-    u8_->setDrawColor(0);
-    u8_->drawDisc(40, 39 + by, 15);
-    u8_->drawDisc(88, 39 + by, 15);
-    u8_->setDrawColor(1);
-  } else if (fbRating_ == 3u) {
-    // Normal expressive blinking eyes with sparkle dot
-    const int gx = ((nowMonoMs / 700u) & 1u) ? -3 : 3;
-    const bool blink = ((nowMonoMs % 2400u) > 2200u);
-    const int h = blink ? 3 : 20;
-    drawRoundedEye(40 + gx, 27, 26, h, 6);
-    drawRoundedEye(88 + gx, 27, 26, h, 6);
-    if (!blink) {
-      u8_->setDrawColor(0);
-      u8_->drawDisc(40 + gx * 2, 28, 5);
-      u8_->drawDisc(88 + gx * 2, 28, 5);
-      u8_->setDrawColor(1);
-      u8_->drawPixel(39 + gx * 2, 27);
-      u8_->drawPixel(87 + gx * 2, 27);
+  // One snappy pop-up burst (0..450 ms): rounded card pops open + tiny party dots radiate once.
+  if (elapsed < 450u) {
+    int cw = 112;
+    int ch = 48;
+    if (elapsed < 220u) {
+      cw = 32 + static_cast<int>((elapsed * 86u) / 220u);
+      ch = 14 + static_cast<int>((elapsed * 38u) / 220u);
+    } else {
+      const uint32_t t = elapsed - 220u;
+      cw = 118 - static_cast<int>((t * 6u) / 230u);
+      ch = 52 - static_cast<int>((t * 4u) / 230u);
     }
-  } else if (fbRating_ == 2u) {
-    // Sad / upset eyes with falling tear droplet
-    drawMoodEyes(1u, nowMonoMs);
-  } else {
-    // 1 star: fierce angry glare with brief mini laser pulse
-    drawLaserAngryEyes(nowMonoMs, 26, 26, 18, false);
+    const int x = (128 - cw) / 2;
+    const int y = (64 - ch) / 2;
+    u8_->drawRFrame(x, y, cw, ch, 6);
+
+    // Subtle single burst of tiny pop dots radiating outward from the box corners.
+    const int d = static_cast<int>((elapsed * 16u) / 450u);
+    u8_->drawPixel(x - d / 2, y - d / 3);
+    u8_->drawPixel(x + cw + d / 2, y - d / 3);
+    u8_->drawPixel(x - d / 2, y + ch + d / 3);
+    u8_->drawPixel(x + cw + d / 2, y + ch + d / 3);
+    u8_->drawPixel(64 - d * 2, 2);
+    u8_->drawPixel(64 + d * 2, 2);
+    u8_->drawPixel(4, 32 - d);
+    u8_->drawPixel(123, 32 + d);
+
+    if (cw > 78 && ch > 26) {
+      u8_->setFont(u8g2_font_6x10_tf);
+      const char* hdr = "THANK YOU!";
+      u8_->drawStr((128 - u8_->getStrWidth(hdr)) / 2, 35, hdr);
+    }
+    return;
   }
 
-  // Visitor name + thank-you text with star score
+  // Clean minimal card after pop: ONLY "THANK YOU!" + divider + visitor name + timer bar.
+  u8_->drawRFrame(8, 8, 112, 46, 6);
+
+  u8_->setFont(u8g2_font_7x14B_tf);
+  const char* hdr = "THANK YOU!";
+  u8_->drawStr((128 - u8_->getStrWidth(hdr)) / 2, 27, hdr);
+
+  u8_->drawHLine(30, 32, 68);
+
   u8_->setFont(u8g2_font_6x10_tf);
-  char nameLine[24];
-  snprintf(nameLine, sizeof(nameLine), "%.20s",
+  char nameLine[22];
+  snprintf(nameLine, sizeof(nameLine), "%.16s",
            fbName_[0] != '\0' ? fbName_ : "Friend");
   int nw = u8_->getStrWidth(nameLine);
-  if (nw > 126) nw = 126;
-  u8_->drawStr((128 - nw) / 2, 50, nameLine);
+  if (nw > 100) nw = 100;
+  u8_->drawStr((128 - nw) / 2, 46, nameLine);
+
+  // Subtle shrinking countdown bar at very bottom edge.
+  if (total > 0u && elapsed < total) {
+    const uint32_t remain = total - elapsed;
+    int barW = static_cast<int>((remain * 84u) / total);
+    if (barW > 84) barW = 84;
+    if (barW > 0) {
+      u8_->drawHLine((128 - barW) / 2, 60, barW);
+    }
+  }
+}
+
+void OledManager::drawWelcomePage(uint32_t nowMonoMs) {
+  const uint32_t elapsed = static_cast<uint32_t>(nowMonoMs - welcomeStartMs_);
+  u8_->setDrawColor(1);
+
+  // Subtle fade-in border feel via single expand during first 220 ms.
+  if (elapsed < 220u) {
+    const int cw = 40 + static_cast<int>((elapsed * 84u) / 220u);
+    const int ch = 18 + static_cast<int>((elapsed * 42u) / 220u);
+    u8_->drawRFrame((128 - cw) / 2, (64 - ch) / 2, cw, ch, 6);
+    return;
+  }
+
+  u8_->drawRFrame(2, 2, 124, 60, 6);
+
+  u8_->setFont(u8g2_font_7x14B_tf);
+  const char* hi = "WELCOME!";
+  u8_->drawStr((128 - u8_->getStrWidth(hi)) / 2, 23, hi);
+
+  u8_->drawHLine(24, 28, 80);
 
   u8_->setFont(u8g2_font_5x8_tf);
-  char subLine[32];
-  snprintf(subLine, sizeof(subLine), "Thanks for feedback! %u/5",
-           static_cast<unsigned>(fbRating_));
-  u8_->drawStr((128 - u8_->getStrWidth(subLine)) / 2, 62, subLine);
+  const char* proj = "Smart Waste-to-Wealth";
+  u8_->drawStr((128 - u8_->getStrWidth(proj)) / 2, 41, proj);
+
+  const char* brand = "LCIT | Code with Akki";
+  u8_->drawStr((128 - u8_->getStrWidth(brand)) / 2, 53, brand);
 }
 
 void OledManager::drawEyesPage(uint32_t nowMonoMs, const char* moodOverride) {
@@ -1005,11 +1060,16 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
 
   const bool fbActive =
       (fbUntilMs_ != 0u) && (static_cast<int32_t>(nowMonoMs - fbUntilMs_) < 0);
+  const bool welcomeActive =
+      (welcomeUntilMs_ != 0u) &&
+      (static_cast<int32_t>(nowMonoMs - welcomeUntilMs_) < 0);
 
   if (criticalOverride) {
     drawAlertOverride(snap, nowMonoMs);
   } else if (fbActive) {
     drawFeedbackPage(nowMonoMs);
+  } else if (welcomeActive) {
+    drawWelcomePage(nowMonoMs);
   } else {
     switch (d.mode) {
       case DisplayMode::LOGO:

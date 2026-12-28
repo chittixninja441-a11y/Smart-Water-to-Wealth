@@ -24,9 +24,12 @@ class OledManager {
   OledDriver driver() const { return driver_; }
   // Single non-intrusive I2C ACK probe for Self-Run Diagnostics.
   bool probeNow();
-  // Triggers a temporary "THANK YOU!" OLED reaction with visitor name & star mood.
+  // Triggers a minimal birthday-style pop-up "THANK YOU!" OLED card
+  // showing only "THANK YOU!" + visitor name (no eyes, no stars, no clutter).
   void showFeedbackReaction(const char* name, uint8_t rating,
-                            uint32_t nowMonoMs, uint32_t durationMs = 7500u);
+                            uint32_t nowMonoMs, uint32_t durationMs = 8000u);
+  // Shows a brief non-blocking Welcome splash on power-on (USB/battery).
+  void showWelcomeScreen(uint32_t nowMonoMs, uint32_t durationMs = 3500u);
 
  private:
   void recoverBus();
@@ -48,6 +51,7 @@ class OledManager {
                           bool shootBeams);
   void drawMoodEyes(uint8_t mood, uint32_t nowMonoMs);  // 1 = sad/crash, 2 = angry/alert
   void drawFeedbackPage(uint32_t nowMonoMs);
+  void drawWelcomePage(uint32_t nowMonoMs);
   void drawAlertOverride(const TelemetrySnapshot& snap, uint32_t nowMonoMs);
   void drawRoundedEye(int cx, int cy, int w, int h, int r);
   uint32_t nextEyeRand();
@@ -90,7 +94,10 @@ class OledManager {
   uint8_t autoPage_ = 0;
   uint8_t i2cFailCount_ = 0;
   EyesAnim eyes_{};
-  // Live exhibition feedback reaction popup (name + star-mapped mood eyes)
+  // Live exhibition feedback pop-up (minimal "THANK YOU!" + name) & boot welcome
+  uint32_t welcomeStartMs_ = 0;
+  uint32_t welcomeUntilMs_ = 0;
+  uint32_t fbStartMs_ = 0;
   uint32_t fbUntilMs_ = 0;
   char fbName_[28] = "";
   uint8_t fbRating_ = 5;

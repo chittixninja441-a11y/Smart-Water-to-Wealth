@@ -9,6 +9,7 @@ import '../../core/utils/command_utils.dart';
 import '../../core/utils/result.dart';
 import '../../domain/models/device_settings.dart';
 import '../../domain/models/device_snapshot.dart';
+import '../../domain/models/display_state.dart';
 import '../../domain/models/paired_device.dart';
 import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/section_card.dart';
@@ -528,6 +529,84 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         .setThemeMode(ThemeMode.system),
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // OLED Display Access (show/hide extra OLED mode buttons in OLED tab)
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SectionHeader(
+                title: 'OLED Display Controls',
+                subtitle:
+                    'Enable or lock optional buttons in the OLED tab (Live, Sensors & Alerts stay on).',
+                icon: Icons.display_settings_rounded,
+                accent: AppColors.teal,
+              ),
+              const SizedBox(height: 6),
+              Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  children: const [
+                    (
+                      DisplayMode.logo,
+                      'LCIT Logo',
+                      'Show/hide LCIT logo screen button',
+                      Icons.eco_rounded,
+                    ),
+                    (
+                      DisplayMode.developer,
+                      'Developer Card',
+                      'Show/hide developer info screen button',
+                      Icons.badge_outlined,
+                    ),
+                    (
+                      DisplayMode.custom,
+                      'Custom Text',
+                      'Show/hide custom message input & button',
+                      Icons.edit_note_rounded,
+                    ),
+                    (
+                      DisplayMode.team,
+                      'Team List',
+                      'Show/hide team members screen button',
+                      Icons.groups_rounded,
+                    ),
+                    (
+                      DisplayMode.eyes,
+                      'Eyes Animation',
+                      'Show/hide Desk-Buddy eyes animation button',
+                      Icons.visibility_rounded,
+                    ),
+                  ].map((item) {
+                    final enabled = prefs.isOledModeEnabled(item.$1);
+                    return SwitchListTile(
+                      key: Key('oled_toggle_${item.$1.wireValue.toLowerCase()}'),
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      secondary: Icon(item.$4, size: 20),
+                      title: Text(
+                        item.$2,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        item.$3,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      value: enabled,
+                      onChanged: (v) => ref
+                          .read(appPreferencesProvider.notifier)
+                          .setOledModeEnabled(item.$1, v),
+                    );
+                  }).toList(),
+                ),
               ),
             ],
           ),

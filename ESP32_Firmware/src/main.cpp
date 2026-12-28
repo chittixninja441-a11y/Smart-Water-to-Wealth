@@ -288,7 +288,7 @@ void printSerialStatus() {
                 gReported.stage5On ? "ON" : "OFF",
                 toString(gSafety.logic().currentLock(gGasAlarm, gTempAlarm)),
                 static_cast<unsigned long>(gReported.revision));
-  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | diag [chirp] | status | factory-reset CONFIRM");
+  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | diag [chirp] | fb [name] [1-5] | status | factory-reset CONFIRM");
 }
 
 void handleSerialCommand(char* line) {
@@ -314,6 +314,13 @@ void handleSerialCommand(char* line) {
   } else if (strEq(argv[0], "diag")) {
     const bool chirp = argc >= 2 && (strEq(argv[1], "chirp") || strEq(argv[1], "CHIRP"));
     runSelfDiagnostics(DiagSource::SERIAL_CLI, chirp, millis());
+  } else if (strEq(argv[0], "fb")) {
+    const char* name = argc >= 2 ? argv[1] : "Visitor";
+    int rating = argc >= 3 ? atoi(argv[2]) : 5;
+    if (rating < 1) rating = 1;
+    if (rating > 5) rating = 5;
+    gOled.showFeedbackReaction(name, static_cast<uint8_t>(rating), millis(), 8000u);
+    Serial.printf("[CLI] OLED feedback popup triggered: '%s' (%d/5) for 8s\n", name, rating);
   } else if (strEq(argv[0], "wifi")) {
     if (argc < 2) {
       Serial.println("[CLI] Usage: wifi <ssid> <pass>");
@@ -461,6 +468,9 @@ void setup() {
   gDisplay.detected = gOled.begin(gDisplay.driver);
   gDisplay.i2cAddress = gOled.address();
   gDisplay.driver = gOled.driver();
+  if (gDisplay.detected) {
+    gOled.showWelcomeScreen(millis(), 3500u);
+  }
 
   // 6. Command processor (single serialized queue + priority E-STOP slot)
   HwCapabilities caps;
@@ -714,7 +724,9 @@ void loop() {
     char fbName[28] = "";
     uint8_t fbRating = 5;
     if (gCloud.consumePendingFeedback(fbName, sizeof(fbName), fbRating)) {
-      gOled.showFeedbackReaction(fbName, fbRating, millis(), 7500u);
+      gOled.showFeedbackReaction(fbName, fbRating, millis(), 8000u);
+      Serial.printf("[OLED] Showing feedback popup: '%s' (%u/5) for 8s\n",
+                    fbName, static_cast<unsigned>(fbRating));
     }
   }
 

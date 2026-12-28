@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/constants/protocol_constants.dart';
+import '../../domain/models/display_state.dart';
 
 /// Non-secret local application preferences persisted in SharedPreferences.
 class AppPreferences {
@@ -15,6 +16,7 @@ class AppPreferences {
   final bool updateCheckEnabled;
   final String lastManualIp;
   final int bandwidthTotalBytes;
+  final Set<String> disabledOledModes;
 
   const AppPreferences({
     this.themeMode = ThemeMode.dark,
@@ -24,7 +26,11 @@ class AppPreferences {
     this.updateCheckEnabled = true,
     this.lastManualIp = AppConfig.defaultSoftApIp,
     this.bandwidthTotalBytes = 0,
+    this.disabledOledModes = const {},
   });
+
+  bool isOledModeEnabled(DisplayMode mode) =>
+      !disabledOledModes.contains(mode.wireValue);
 
   AppPreferences copyWith({
     ThemeMode? themeMode,
@@ -34,6 +40,7 @@ class AppPreferences {
     bool? updateCheckEnabled,
     String? lastManualIp,
     int? bandwidthTotalBytes,
+    Set<String>? disabledOledModes,
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -43,6 +50,7 @@ class AppPreferences {
       updateCheckEnabled: updateCheckEnabled ?? this.updateCheckEnabled,
       lastManualIp: lastManualIp ?? this.lastManualIp,
       bandwidthTotalBytes: bandwidthTotalBytes ?? this.bandwidthTotalBytes,
+      disabledOledModes: disabledOledModes ?? this.disabledOledModes,
     );
   }
 }
@@ -59,6 +67,7 @@ class PreferencesStore {
   static const _kUpdateJson = 'w2w_update_cached_json';
   static const _kLastIp = 'w2w_last_manual_ip';
   static const _kBandwidthBytes = 'w2w_bandwidth_bytes';
+  static const _kDisabledOledModes = 'w2w_disabled_oled_modes';
 
   final SharedPreferences _prefs;
 
@@ -120,6 +129,20 @@ class PreferencesStore {
       } catch (_) {}
     }
 
+    final disabledJson = _prefs.getString(_kDisabledOledModes);
+    final disabledOled = <String>{};
+    if (disabledJson != null && disabledJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(disabledJson);
+        if (decoded is List) {
+          for (final item in decoded) {
+            final s = item.toString().trim().toUpperCase();
+            if (s.isNotEmpty) disabledOled.add(s);
+          }
+        }
+      } catch (_) {}
+    }
+
     return AppPreferences(
       themeMode: themeMode,
       connectionMode: ConnectionMode.fromWire(_prefs.getString(_kMode)),
@@ -138,6 +161,7 @@ class PreferencesStore {
       updateCheckEnabled: _prefs.getBool(_kUpdateEnabled) ?? true,
       lastManualIp: _prefs.getString(_kLastIp) ?? AppConfig.defaultSoftApIp,
       bandwidthTotalBytes: _prefs.getInt(_kBandwidthBytes) ?? 0,
+      disabledOledModes: Set.unmodifiable(disabledOled),
     );
   }
 
@@ -173,6 +197,9 @@ class PreferencesStore {
     final current = _prefs.getInt(_kBandwidthBytes) ?? 0;
     await _prefs.setInt(_kBandwidthBytes, current + delta);
   }
+
+  Future<void> saveDisabledOledModes(Set<String> modes) =>
+      _prefs.setString(_kDisabledOledModes, jsonEncode(modes.toList()..sort()));
 
   String? getUpdateEtag() => _prefs.getString(_kUpdateEtag);
   String? getCachedUpdateJson() => _prefs.getString(_kUpdateJson);
