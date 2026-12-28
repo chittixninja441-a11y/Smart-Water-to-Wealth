@@ -26,7 +26,6 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     ('ALL', 'All'),
     ('JUDGE', 'Judge'),
     ('FACULTY', 'Faculty'),
-    ('STUDENT', 'Student'),
     ('VISITOR', 'Visitor'),
   ];
 

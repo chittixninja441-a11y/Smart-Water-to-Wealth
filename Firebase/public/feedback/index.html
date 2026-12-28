@@ -32,12 +32,18 @@
     .college-bar {
       display: flex;
       align-items: center;
-      gap: 11px;
+      justify-content: space-between;
+      gap: 10px;
       background: rgba(12, 32, 42, 0.92);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 10px 12px;
       margin-bottom: 14px;
+    }
+    .college-meta {
+      flex: 1;
+      text-align: center;
+      min-width: 0;
     }
     .college-logo {
       width: 44px;
@@ -48,14 +54,24 @@
       padding: 2px;
       object-fit: contain;
     }
+    .model-logo {
+      width: 46px;
+      height: 46px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: #06131a;
+      padding: 2px;
+      border: 1.5px solid rgba(20, 184, 166, 0.55);
+      object-fit: cover;
+    }
     .college-name {
-      font-size: 13.5px;
+      font-size: 12.5px;
       font-weight: 800;
       color: var(--text);
       line-height: 1.25;
     }
     .college-dept {
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--teal);
       font-weight: 700;
       margin-top: 2px;
@@ -79,27 +95,11 @@
     }
     h1 {
       margin: 0 0 4px;
-      font-size: 24px;
+      font-size: 22px;
       line-height: 1.2;
       color: #ffffff;
     }
     .sub { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
-    .model-showcase {
-      margin: 12px auto 4px;
-      width: 210px;
-      max-width: 72%;
-      border-radius: 50%;
-      padding: 4px;
-      background: linear-gradient(135deg, rgba(20,184,166,.45), rgba(245,185,66,.35));
-      box-shadow: 0 10px 26px rgba(0,0,0,.45);
-    }
-    .model-showcase img {
-      display: block;
-      width: 100%;
-      height: auto;
-      border-radius: 50%;
-      background: #06131a;
-    }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -136,7 +136,7 @@
     }
     .roles {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 8px;
     }
     .role-btn {
@@ -229,20 +229,17 @@
   <main class="wrap">
     <div class="college-bar">
       <img class="college-logo" src="/assets/lcit_logo.png" alt="LCIT College Logo" />
-      <div>
-        <div class="college-name">LCIT College of Commerce &amp; Science, Bilaspur (C.G.)</div>
+      <div class="college-meta">
+        <div class="badge" style="margin-bottom:4px;">Science Exhibition Feedback</div>
+        <h1 style="margin:0;font-size:19px;">Smart Waste-to-Wealth</h1>
+        <div class="college-name" style="margin-top:3px;">LCIT College of Commerce &amp; Science, Bilaspur (C.G.)</div>
         <div class="college-dept">Department of Chemistry • M.Sc. Chemistry Sem 3</div>
       </div>
+      <img class="model-logo" src="/assets/model_logo.png" alt="Smart Waste-to-Wealth Logo" />
     </div>
 
-    <header class="brand">
-      <div class="badge">Science Exhibition Feedback</div>
-      <h1>Smart Waste-to-Wealth</h1>
-      <p class="sub">IoT Based Integrated Waste Management System</p>
-      <div class="model-showcase">
-        <img src="/assets/model_logo.png" alt="Smart Waste-to-Wealth 5-Stage Model &amp; Logo" />
-      </div>
-      <p class="sub">Scan, rate, and share your feedback — no login required.</p>
+    <header class="brand" style="margin-bottom:10px;">
+      <p class="sub">IoT Based Integrated Waste Management System • No login required</p>
     </header>
 
     <section class="card" id="formCard">
@@ -254,7 +251,6 @@
         <div class="roles" role="group" aria-label="Role">
           <button type="button" class="role-btn" data-role="JUDGE">Judge</button>
           <button type="button" class="role-btn" data-role="FACULTY">Faculty</button>
-          <button type="button" class="role-btn" data-role="STUDENT">Student</button>
           <button type="button" class="role-btn active" data-role="VISITOR">Visitor</button>
         </div>
 
