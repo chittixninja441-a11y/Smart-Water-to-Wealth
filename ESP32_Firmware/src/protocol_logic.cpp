@@ -1648,4 +1648,158 @@ DiagReport evaluateDiagnostics(const DiagInputs& in) {
   return r;
 }
 
+void DualTankWaterLogic::reset(const WaterLevelConfig& cfg) {
+  cfg_ = cfg;
+  state_ = WaterLevelState::IDLE_WAIT;
+  autoMode_ = false;
+  lowCandidate_ = false;
+  lowSinceMs_ = 0;
+  highCandidate_ = false;
+  highSinceMs_ = 0;
+  pumpStartMs_ = 0;
+  lastOffMs_ = 0;
+  waitStartMs_ = 0;
+}
+
+void DualTankWaterLogic::clearLocks(uint32_t nowMonoMs) {
+  if (state_ == WaterLevelState::LOCK_LOW_WATER ||
+      state_ == WaterLevelState::LOCK_OVERFLOW) {
+    state_ = WaterLevelState::IDLE_WAIT;
+    lowCandidate_ = false;
+    highCandidate_ = false;
+    waitStartMs_ = nowMonoMs;
+  }
+}
+
+uint8_t DualTankWaterLogic::rawToPct(uint16_t raw, uint16_t dryRaw,
+                                     uint16_t wetRaw) {
+  if (wetRaw <= dryRaw) return 0;
+  if (raw <= dryRaw) return 0;
+  if (raw >= wetRaw) return 100;
+  const uint32_t span = static_cast<uint32_t>(wetRaw - dryRaw);
+  const uint32_t pct = (static_cast<uint32_t>(raw - dryRaw) * 100u) / span;
+  return static_cast<uint8_t>(pct > 100u ? 100u : pct);
+}
+
+WaterLevelDecision DualTankWaterLogic::update(uint16_t lowerRaw,
+                                              uint16_t upperRaw,
+                                              bool pumpCurrentlyOn,
+                                              bool safetyLocked,
+                                              uint32_t nowMonoMs) {
+  WaterLevelDecision d;
+  d.lowerPct = rawToPct(lowerRaw, cfg_.lowerDryRaw, cfg_.lowerWetRaw);
+  d.upperPct = rawToPct(upperRaw, cfg_.upperDryRaw, cfg_.upperWetRaw);
+
+  // Debounce Lower Tank dry-run condition.
+  bool lowerLow = false;
+  if (d.lowerPct <= cfg_.lowerLowPct) {
+    if (!lowCandidate_) {
+      lowCandidate_ = true;
+      lowSinceMs_ = nowMonoMs;
+    }
+    lowerLow = static_cast<uint32_t>(nowMonoMs - lowSinceMs_) >=
+               cfg_.lowerDebounceMs;
+  } else {
+    lowCandidate_ = false;
+  }
+
+  // Debounce Upper Tank overflow/leakage condition (faster cutoff!).
+  bool upperHigh = false;
+  if (d.upperPct >= cfg_.upperHighPct) {
+    if (!highCandidate_) {
+      highCandidate_ = true;
+      highSinceMs_ = nowMonoMs;
+    }
+    upperHigh = static_cast<uint32_t>(nowMonoMs - highSinceMs_) >=
+                cfg_.upperDebounceMs;
+  } else {
+    highCandidate_ = false;
+  }
+
+  // Safety locks ALWAYS override pump control.
+  if (safetyLocked) {
+    if (state_ == WaterLevelState::PUMPING) {
+      state_ = WaterLevelState::IDLE_WAIT;
+      lastOffMs_ = nowMonoMs;
+    }
+    d.stopNow = pumpCurrentlyOn;
+    d.state = state_;
+    return d;
+  }
+
+  // Hard dry-run & overflow protection applies in both MANUAL and AUTO.
+  if (pumpCurrentlyOn && (lowerLow || upperHigh)) {
+    d.stopNow = true;
+    state_ = WaterLevelState::DRAIN_WAIT;
+    lastOffMs_ = nowMonoMs;
+    waitStartMs_ = nowMonoMs;
+    d.state = state_;
+    return d;
+  }
+
+  if (!autoMode_) {
+    d.wantPumpOn = pumpCurrentlyOn;
+    d.state = state_;
+    return d;
+  }
+
+  const bool lowerOk = d.lowerPct >= cfg_.lowerResumePct;
+  const bool upperOk = d.upperPct < cfg_.upperResumePct;
+  const bool cooldownDone =
+      lastOffMs_ == 0 ||
+      static_cast<uint32_t>(nowMonoMs - lastOffMs_) >= cfg_.minOffS * 1000u;
+
+  switch (state_) {
+    case WaterLevelState::IDLE_WAIT:
+      if (lowerOk && upperOk && cooldownDone) {
+        state_ = WaterLevelState::PUMPING;
+        pumpStartMs_ = nowMonoMs;
+        d.wantPumpOn = true;
+      }
+      break;
+    case WaterLevelState::PUMPING: {
+      const bool maxOnHit =
+          static_cast<uint32_t>(nowMonoMs - pumpStartMs_) >= cfg_.maxOnS * 1000u;
+      if (lowerLow || upperHigh || maxOnHit) {
+        state_ = WaterLevelState::DRAIN_WAIT;
+        lastOffMs_ = nowMonoMs;
+        waitStartMs_ = nowMonoMs;
+        d.stopNow = true;
+        d.wantPumpOn = false;
+      } else {
+        d.wantPumpOn = true;
+      }
+      break;
+    }
+    case WaterLevelState::DRAIN_WAIT:
+      if (lowerOk && upperOk && cooldownDone) {
+        state_ = WaterLevelState::PUMPING;
+        pumpStartMs_ = nowMonoMs;
+        d.wantPumpOn = true;
+      } else if (static_cast<uint32_t>(nowMonoMs - waitStartMs_) >=
+                 cfg_.lockTimeoutS * 1000u) {
+        if (!upperOk) {
+          state_ = WaterLevelState::LOCK_OVERFLOW;
+          d.lockOverflow = true;
+        } else {
+          state_ = WaterLevelState::LOCK_LOW_WATER;
+          d.lockLowWater = true;
+        }
+        d.stopNow = pumpCurrentlyOn;
+      }
+      break;
+    case WaterLevelState::LOCK_LOW_WATER:
+      d.lockLowWater = true;
+      d.stopNow = pumpCurrentlyOn;
+      break;
+    case WaterLevelState::LOCK_OVERFLOW:
+      d.lockOverflow = true;
+      d.stopNow = pumpCurrentlyOn;
+      break;
+  }
+
+  d.state = state_;
+  return d;
+}
+
 }  // namespace w2w

@@ -1042,6 +1042,55 @@ void testSelfRunDiagnosticsCore() {
   pass("self_run_diagnostics_core");
 }
 
+void testDualTankWaterLevelCore() {
+  DualTankWaterLogic wl;
+  WaterLevelConfig cfg;
+  wl.reset(cfg);
+  // Boot defaults to MANUAL (never auto-starts)
+  auto d0 = wl.update(2000, 200, false, false, 1000);
+  EXPECT_TRUE(!wl.autoMode() && !d0.wantPumpOn, "MANUAL default never auto-starts");
+
+  // Enable AUTO: starts when lower >= 35% and upper < 70%
+  wl.setAutoMode(true);
+  auto dStart = wl.update(2000, 200, false, false, 2000);
+  EXPECT_TRUE(dStart.wantPumpOn && dStart.state == WaterLevelState::PUMPING,
+              "AUTO starts pump when lower OK and upper has headroom");
+
+  // Upper tank overflow fast cutoff (0.5s debounce)
+  auto dPre = wl.update(2000, 2300, true, false, 3000);
+  EXPECT_TRUE(!dPre.stopNow, "upper spike <500ms does not false-trip");
+  auto dOver = wl.update(2000, 2300, true, false, 3550);
+  EXPECT_TRUE(dOver.stopNow && dOver.state == WaterLevelState::DRAIN_WAIT,
+              "upper >=80% for 500ms stops pump immediately");
+
+  // Lower tank dry-run cutoff (1.5s debounce) even in MANUAL mode
+  wl.reset(cfg);
+  auto lPre = wl.update(200, 200, true, false, 1000);
+  EXPECT_TRUE(!lPre.stopNow, "lower dip <1500ms does not false-trip");
+  auto lCut = wl.update(200, 200, true, false, 2600);
+  EXPECT_TRUE(lCut.stopNow, "lower <=25% for 1500ms stops pump even in MANUAL");
+
+  // Safety lock overrides AUTO
+  wl.reset(cfg);
+  wl.setAutoMode(true);
+  wl.update(2000, 200, false, false, 1000);
+  auto dLock = wl.update(2000, 200, true, true, 2000);
+  EXPECT_TRUE(dLock.stopNow && !dLock.wantPumpOn, "safety lock overrides AUTO");
+
+  // Stuck upper high >120s raises overflow lock
+  wl.reset(cfg);
+  wl.setAutoMode(true);
+  wl.update(2000, 200, false, false, 1000);
+  wl.update(2000, 2400, true, false, 2000);
+  wl.update(2000, 2400, true, false, 2600);  // -> DRAIN_WAIT
+  auto dLockOver = wl.update(2000, 2400, false, false, 123000);
+  EXPECT_TRUE(dLockOver.lockOverflow &&
+                  dLockOver.state == WaterLevelState::LOCK_OVERFLOW,
+              "stuck high upper triggers LOCK_OVERFLOW after 120s");
+
+  pass("dual_tank_water_level_core");
+}
+
 }  // namespace
 
 int main() {
@@ -1061,6 +1110,7 @@ int main() {
   testPendingLiveEstopRejectedAfterReboot();
   testBuzzerTestCommandCore();
   testSelfRunDiagnosticsCore();
+  testDualTankWaterLevelCore();
 
   printf("\nHost tests summary: %d passed, %d failed\n", gPassed, gFailed);
   return gFailed == 0 ? 0 : 1;

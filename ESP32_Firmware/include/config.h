@@ -62,6 +62,30 @@ inline constexpr uint8_t kBuzzerOffLevel = BUZZER_GPIO_ACTIVE_HIGH ? 0 : 1;
 #define TURBIDITY_SOURCE_SENSOR 0
 #endif
 
+// Stage 3 dual-tank water level sensors (0 = disabled / zero RAM & Flash cost
+// until Lower GPIO34 + Upper GPIO36 + pulsed GPIO32 are physically wired).
+#ifndef WATER_LEVEL_SENSORS_ENABLED
+#define WATER_LEVEL_SENSORS_ENABLED 0
+#endif
+#ifndef WATER_LOWER_DRY_RAW
+#define WATER_LOWER_DRY_RAW 100u
+#endif
+#ifndef WATER_LOWER_WET_RAW
+#define WATER_LOWER_WET_RAW 2600u
+#endif
+#ifndef WATER_UPPER_DRY_RAW
+#define WATER_UPPER_DRY_RAW 100u
+#endif
+#ifndef WATER_UPPER_WET_RAW
+#define WATER_UPPER_WET_RAW 2600u
+#endif
+#ifndef WATER_PULSE_SETTLE_MS
+#define WATER_PULSE_SETTLE_MS 20u
+#endif
+#ifndef WATER_SAMPLE_INTERVAL_MS
+#define WATER_SAMPLE_INTERVAL_MS 1000u
+#endif
+
 // ============================================================================
 // Motor (L298N) & Relay Timing
 // ============================================================================

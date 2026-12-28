@@ -87,6 +87,24 @@ uint32_t gDiagSeq = 0;
 bool gBootDiagDone = false;
 bool gGasAlarm = false;
 bool gTempAlarm = false;
+#if WATER_LEVEL_SENSORS_ENABLED
+DualTankWaterLogic gWaterLevel;
+uint32_t gLastWaterSampleMs = 0;
+uint16_t readMedian5Adc(uint8_t pin) {
+  uint16_t v[5];
+  for (int i = 0; i < 5; ++i) v[i] = analogRead(pin);
+  for (int i = 0; i < 4; ++i) {
+    for (int j = i + 1; j < 5; ++j) {
+      if (v[j] < v[i]) {
+        const uint16_t tmp = v[i];
+        v[i] = v[j];
+        v[j] = tmp;
+      }
+    }
+  }
+  return v[2];
+}
+#endif
 
 uint32_t gTelemetrySeq = 0;
 uint32_t gLastSnapshotMs = 0;
@@ -423,6 +441,18 @@ void setup() {
   gMq2.begin(bootMs);
   gDht.begin(bootMs);
   gTurbidity.begin(bootMs);
+#if WATER_LEVEL_SENSORS_ENABLED
+  if (Pins::WATER_POWER_PIN >= 0) {
+    pinMode(static_cast<uint8_t>(Pins::WATER_POWER_PIN), OUTPUT);
+    digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), LOW);
+  }
+  WaterLevelConfig wlCfg;
+  wlCfg.lowerDryRaw = WATER_LOWER_DRY_RAW;
+  wlCfg.lowerWetRaw = WATER_LOWER_WET_RAW;
+  wlCfg.upperDryRaw = WATER_UPPER_DRY_RAW;
+  wlCfg.upperWetRaw = WATER_UPPER_WET_RAW;
+  gWaterLevel.reset(wlCfg);
+#endif
 
   // 4. Crash-loop safe mode check
   const bool safeMode = gSafety.beginBootCheck(0, gShared);
@@ -502,6 +532,33 @@ void loop() {
   gMq2.update(nowMs, gSettings);
   gDht.update(nowMs, gSettings);
   gTurbidity.update(gRelays.pump().isOn(), nowMs);
+#if WATER_LEVEL_SENSORS_ENABLED
+  if (static_cast<uint32_t>(nowMs - gLastWaterSampleMs) >=
+      WATER_SAMPLE_INTERVAL_MS) {
+    gLastWaterSampleMs = nowMs;
+    if (Pins::WATER_POWER_PIN >= 0) {
+      digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), HIGH);
+      delay(WATER_PULSE_SETTLE_MS);
+    }
+    const uint16_t lowerRaw = readMedian5Adc(Pins::WATER_LOWER_ADC_PIN);
+    const uint16_t upperRaw = readMedian5Adc(Pins::WATER_UPPER_ADC_PIN);
+    if (Pins::WATER_POWER_PIN >= 0) {
+      digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), LOW);
+    }
+    const bool safetyLocked =
+        gSafety.logic().currentLock(gGasAlarm, gTempAlarm) != SafetyLock::NONE;
+    const WaterLevelDecision wl = gWaterLevel.update(
+        lowerRaw, upperRaw, gRelays.pump().isOn(), safetyLocked, millis());
+    if (wl.stopNow && gRelays.pump().isOn()) {
+      gRelays.pump().forceOff(millis());
+      gReported.stage3On = false;
+      gReported.revision++;
+      gShared.markReportedDirty();
+      Serial.printf("[WATER] Pump cutoff (lower=%u%% upper=%u%%)\n",
+                    wl.lowerPct, wl.upperPct);
+    }
+  }
+#endif
 
   // Automatic non-moving Self-Run Diagnostics ~4s after boot once sensors
   // and Wi-Fi have had a chance to settle (motors/pump never start).

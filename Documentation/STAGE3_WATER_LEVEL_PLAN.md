@@ -1,58 +1,53 @@
-# Stage 3 Closed-Loop Water Level Automation Plan (Future Hardware Addition)
+# Stage 3 Dual-Tank Water Level Automation Plan
 
-> **Status:** Planning only — **NOT yet implemented** in firmware, RTDB rules, or Flutter app. Wait until the physical model and sensor are in hand before wiring and coding.
+> **Status:** Pure control logic + compile-gated wiring hook implemented (`WATER_LEVEL_SENSORS_ENABLED = 0` by default — **zero extra RAM/Flash** until both sensors are physically wired and calibrated). OLED live clock was intentionally skipped to keep firmware lean.
 
-## 1. Selected Sensor Module
-- **Type:** Red 3-pin resistive Analog Water Level Sensor (`S`, `+`, `-`; onboard NPN transistor `Q1` and resistors `R1–R3`).
-- **Sensing area:** Bottom striped PCB traces (~4 cm height). Keep top electronics (`Q1`, `R1–R3`, 3-pin header) completely dry above the lid.
-- **Electrical safety:** Power `+` at **`3.3V` ONLY** (never `5V` directly into an ESP32 ADC pin — `5V` can drive `S` above `3.3V` and damage the ESP32).
+## 1. Selected Sensor Modules (2× Resistive 3-Pin Analog Sensors)
+- **Sensor 1 (Lower ~250 ml Reservoir Jar):** **Dry-Run Protection** (prevents air suction / pump burnout).
+- **Sensor 2 (Upper Filter Tank):** **Overflow & Leakage Protection** (fast `0.5 s` cutoff before water spills over the small upper tank).
+- **Electrical safety:** Power `+` at **`3.3V` ONLY** (never `5V` directly into an ESP32 ADC pin). Keep top electronics (`Q1`, `R1–R3`, 3-pin header) completely dry above the lids.
 
-## 2. Recommended Wiring (`OWNER_2026_12` — `ESP32_Firmware/include/pins.h`)
-| Sensor Pin | ESP32 Pin | Notes |
-|---|---|---|
-| `S` (Signal) | **`GPIO 34`** (`ADC1_CH6`) | Input-only ADC1 pin (ADC2 cannot be used with Wi-Fi) |
-| `-` (GND) | **`GND`** | Common ground |
-| `+` (VCC) | **`GPIO 32`** (recommended) or `3.3V` | Pulsed `3.3V` for ~20 ms per reading (every 1–2 s) cuts electrolysis/corrosion by >99% |
+## 2. Verified Wiring (`OWNER_2026_12` — `ESP32_Firmware/include/pins.h`)
+> **Important:** `GPIO 14` is **NOT free** (`L298N_IN3` Motor B). Use ADC1 pins only (ADC2 cannot be used with Wi-Fi).
 
-## 3. Physical Placement on the Stage 3 Model (~250 ml Closed Loop)
-- **Model layout:** Vertical transparent filtration column (clay balls → activated carbon/charcoal → mesh/sand) mounted above a grey-lid ~250 ml reservoir jar, connected via silicone return tubing.
-- **Mount location:** Cut a narrow slot on the **side of the grey lid**, away from the filtered-water drip hole so falling droplets do not land directly on the traces (prevents fake `HIGH` readings).
-- **Vertical height:**
-  - Bottom tip of the red traces sits slightly **above the pump intake** so `LOW` cutoff leaves ~40–60 ml of water cushioning the pump (prevents air suction / dry-run).
-  - Top of the red traces aligns near the **~250 ml full mark** (`HIGH`).
-  - Seal around the lid slot with hot glue or silicone; keep the 3-pin header above the lid and dry.
+| Sensor | Mount Location | `S` (Signal) | `+` (Pulsed `3.3V` ~20 ms) | `-` (GND) |
+|---|---|---|---|---|
+| **Lower Tank (Dry-Run)** | Side of grey-lid ~250 ml jar, away from drip hole; bottom tip slightly **above pump intake** (~40–60 ml cushion) | **`GPIO 34`** (`ADC1_CH6`) | **`GPIO 32`** | `GND` |
+| **Upper Tank (Overflow)** | Inside small upper filter tank, **~1–1.5 cm below the rim** | **`GPIO 36`** (`ADC1_CH0 / VP`) | **`GPIO 32`** (shared pulse) | `GND` |
 
-## 4. Closed-Loop Control State Machine
+*(Seal lid slots with hot glue or silicone. Pulsing `GPIO 32` for ~20 ms every 1 s cuts electrolysis/corrosion by >99%.)*
+
+## 3. Dual-Tank Control & Safety State Machine
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE_WAIT: Boot (MANUAL default / safe)
-    IDLE_WAIT --> PUMPING: Level >= HIGH (cooldown complete)
-    PUMPING --> DRAIN_WAIT: Level <= LOW (1.5s debounce) OR maxOn (20-25s)
-    DRAIN_WAIT --> PUMPING: Level >= HIGH AND minOff (10-15s)
-    DRAIN_WAIT --> LOW_WATER_LOCK: 120s without returning to HIGH
-    LOW_WATER_LOCK --> IDLE_WAIT: Manual refill or Reset
+    IDLE_WAIT --> PUMPING: Lower >= 35% AND Upper < 75% AND cooldown done
+    PUMPING --> DRAIN_WAIT: Lower <= 25% (1.5s) OR Upper >= 80% (0.5s!) OR maxOn (25s)
+    DRAIN_WAIT --> PUMPING: Lower >= 35% AND Upper < 75% AND minOff (12s)
+    DRAIN_WAIT --> LOCK_LOW_WATER: 120s Lower stuck low (leak/empty)
+    DRAIN_WAIT --> LOCK_OVERFLOW: 120s Upper stuck high (filter clogged)
+    LOCK_LOW_WATER --> IDLE_WAIT: Refill / Reset
+    LOCK_OVERFLOW --> IDLE_WAIT: Clear clog / Reset
 ```
 
-### Suggested Default Parameters (Configurable + Calibrated in App/NVS)
-| Parameter | Suggested Default | Purpose |
+### Default Parameters
+| Parameter | Default | Purpose |
 |---|---|---|
-| Boot Mode | `MANUAL` (monitoring only) | Safe default until Dry/Low/High calibration is completed |
-| `lowPct` | `25%–30%` | Triggers Stage 3 pump cutoff to stop dry-run |
-| `highPct` | `70%–75%` | Re-enables Stage 3 pump after water drains back down |
-| `debounceMs` | `1500 ms` | Ignores surface ripples |
-| `minOffS` | `10–15 s` | Anti-chatter cooldown while column finishes draining |
-| `maxOnS` | `20–25 s` | Backup max continuous runtime if sensor stays stuck wet |
-| `lowWaterLockS` | `120 s` | Stops retrying and raises `WATER_LOW` alert if filter clogs or water leaks/evaporates |
-| Filtering | Median-of-5 samples | Rejects spikes; calibrate raw `dry`/`wet` values for actual wastewater conductivity |
+| Boot Mode | `MANUAL` | Never auto-starts pump on boot |
+| `WATER_LEVEL_SENSORS_ENABLED` | `0` (in `config.h`) | Set to `1` only after both sensors are wired |
+| `lowerLowPct` / `lowerResumePct` | `25%` / `35%` | Dry-run cutoff (`1.5 s` debounce) & resume hysteresis |
+| `upperHighPct` / `upperResumePct` | `80%` / `70%` | Overflow/leakage **fast cutoff (`0.5 s` debounce)** & resume |
+| `minOffS` | `12 s` | Anti-chatter cooldown while column drains |
+| `maxOnS` | `25 s` | Backup max continuous runtime |
+| `lockTimeoutS` | `120 s` | Locks out and flags `LOW_WATER` / `OVERFLOW` if stuck |
 
-## 5. Safety Rules When Implementing Later
-- `EMERGENCY_STOP`, **Gas**, and **Temp** interlocks must ALWAYS override `AUTO` mode (never restart pump under any safety lock).
-- Firmware flash usage is currently **87.9%** (~158 KB free); implement lightweight direct ADC logic (~2–3 KB) without adding heavy libraries.
-- Update together when ready to implement:
-  1. `ESP32_Firmware` (`pins.h`, `config.h`, `protocol_logic.*`, `telemetry_snapshot.*`, `cloud_manager.cpp`, `local_server.cpp`, `main.cpp`)
-  2. `Documentation/DATABASE_SCHEMA.md`
-  3. `Firebase/tools/build_rules.js`, `Firebase/database.rules.json`, and emulator tests
-  4. `Flutter_App` (models, Monitoring chart, Stage 3 Auto/Manual card, Settings calibration/thresholds, unit tests)
+## 4. Safety Rules
+- `EMERGENCY_STOP`, **Gas**, and **Temp** locks ALWAYS override `AUTO` and stop the pump immediately.
+- Even in `MANUAL` mode (once enabled), **Lower `LOW`** and **Upper `HIGH`** act as hardware-level cutoff guards if desired.
+- Current default firmware keeps `WATER_LEVEL_SENSORS_ENABLED = 0` so unconnected floating ADC pins cannot trigger false cutoffs and zero extra RAM/Flash is consumed.
 
-## 6. Note on Exhibition Board Printout
-Before final exhibition display, verify the printed backdrop text/team list matches the app's 5-member list (`Ankit Patel`, `Sagar Lahre`, `Ebenezer Kshitij Lakra`, `Harsh Jaiswal`, `MD. Kaif`) and fix any mockup typos.
+## 5. Activation Steps (Once Sensors Are Wired)
+1. Wire Lower (`GPIO 34`), Upper (`GPIO 36`), and pulsed `+` (`GPIO 32`) with `GND`.
+2. Measure dry/wet raw ADC values for both tanks with the actual wastewater.
+3. Update `config.h`: set `#define WATER_LEVEL_SENSORS_ENABLED 1` and compile/flash `esp32_main`.
+4. Confirm in `MANUAL` mode that readings track cleanly before enabling `AUTO`.

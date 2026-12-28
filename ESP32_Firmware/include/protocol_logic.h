@@ -364,6 +364,68 @@ struct DiagInputs {
 
 DiagReport evaluateDiagnostics(const DiagInputs& in);
 
+// ---- Dual-tank Stage 3 water level pure logic (dry-run + overflow guard) ----
+enum class WaterLevelState : uint8_t {
+  IDLE_WAIT = 0,
+  PUMPING = 1,
+  DRAIN_WAIT = 2,
+  LOCK_LOW_WATER = 3,
+  LOCK_OVERFLOW = 4,
+};
+
+struct WaterLevelConfig {
+  uint16_t lowerDryRaw = 100;
+  uint16_t lowerWetRaw = 2600;
+  uint16_t upperDryRaw = 100;
+  uint16_t upperWetRaw = 2600;
+  uint8_t lowerLowPct = 25;
+  uint8_t lowerResumePct = 35;
+  uint8_t upperHighPct = 80;
+  uint8_t upperResumePct = 70;
+  uint32_t lowerDebounceMs = 1500;
+  uint32_t upperDebounceMs = 500;
+  uint32_t minOffS = 12;
+  uint32_t maxOnS = 25;
+  uint32_t lockTimeoutS = 120;
+};
+
+struct WaterLevelDecision {
+  WaterLevelState state = WaterLevelState::IDLE_WAIT;
+  uint8_t lowerPct = 0;
+  uint8_t upperPct = 0;
+  bool wantPumpOn = false;
+  bool stopNow = false;
+  bool lockLowWater = false;
+  bool lockOverflow = false;
+};
+
+class DualTankWaterLogic {
+ public:
+  void reset(const WaterLevelConfig& cfg = WaterLevelConfig{});
+  void setAutoMode(bool autoMode) { autoMode_ = autoMode; }
+  bool autoMode() const { return autoMode_; }
+  void clearLocks(uint32_t nowMonoMs);
+
+  WaterLevelDecision update(uint16_t lowerRaw, uint16_t upperRaw,
+                            bool pumpCurrentlyOn, bool safetyLocked,
+                            uint32_t nowMonoMs);
+
+  WaterLevelState state() const { return state_; }
+  static uint8_t rawToPct(uint16_t raw, uint16_t dryRaw, uint16_t wetRaw);
+
+ private:
+  WaterLevelConfig cfg_;
+  WaterLevelState state_ = WaterLevelState::IDLE_WAIT;
+  bool autoMode_ = false;  // Safe MANUAL default on boot
+  bool lowCandidate_ = false;
+  uint32_t lowSinceMs_ = 0;
+  bool highCandidate_ = false;
+  uint32_t highSinceMs_ = 0;
+  uint32_t pumpStartMs_ = 0;
+  uint32_t lastOffMs_ = 0;
+  uint32_t waitStartMs_ = 0;
+};
+
 // ---- Cloud link policy helpers (pure, host unit-tested) ----
 enum class HttpAuthErrorKind : uint8_t {
   NONE = 0,
