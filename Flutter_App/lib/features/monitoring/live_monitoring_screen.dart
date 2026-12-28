@@ -149,6 +149,30 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             isLive: effectiveLive,
             height: chartHeight,
           ),
+          _MetricChartCard(
+            title: 'Water pH',
+            subtitle: simMode
+                ? 'DEMO / SIMULATION — no physical pH probe'
+                : 'Estimated water pH (no probe)',
+            icon: Icons.science_outlined,
+            unit: 'pH',
+            decimals: 1,
+            currentValue: simMode
+                ? simulatedPhFromNtu(demo.simTurbidity)
+                : (snap.isLive && tel?.turbidity.ntu != null
+                      ? simulatedPhFromNtu(tel!.turbidity.ntu!)
+                      : null),
+            color: AppColors.teal,
+            samples: visible,
+            valueSelector: (s) => s.turbidityNtu != null
+                ? simulatedPhFromNtu(s.turbidityNtu!)
+                : null,
+            isFault: false,
+            faultLabel: 'No simulated samples yet',
+            badge: simMode ? 'DEMO SIM' : 'SIMULATED',
+            isLive: effectiveLive,
+            height: chartHeight,
+          ),
         ];
 
         return ListView(

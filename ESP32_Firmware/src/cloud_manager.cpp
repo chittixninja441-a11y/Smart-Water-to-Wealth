@@ -280,6 +280,8 @@ void CloudManager::applyPendingSessionReset() {
   bootstrapped_ = false;
   staleCommandsCleared_ = false;
   metaBootAtSynced_ = false;
+  lastPollMs_ = 0;
+  lastWifiSecretPollMs_ = 0;
   netRetry_.reset();
   nextNetAttemptMs_ = 0;
   nextHeapAttemptMs_ = 0;
@@ -317,6 +319,8 @@ void CloudManager::resetTlsSocket() {
 }
 
 void CloudManager::recordNetSuccess() {
+  lastPollMs_ = 0;
+  lastWifiSecretPollMs_ = 0;
   netRetry_.reset();
   nextNetAttemptMs_ = 0;
   if (shared_) {
@@ -630,6 +634,8 @@ bool CloudManager::signIn(const CloudCredentials& creds) {
   lastAuthRefreshMs_ = tokenObtainedMs_;
   tokenRefreshNeeded_ = false;
   authBackoffMs_ = 5000u;
+  lastPollMs_ = 0;
+  lastWifiSecretPollMs_ = 0;
   netRetry_.reset();
   Serial.println("[CLOUD] Authenticated with Firebase Identity Toolkit");
   return true;
@@ -778,6 +784,58 @@ void CloudManager::removeInFlight(const char* cmdId) {
       return;
     }
   }
+}
+
+bool CloudManager::consumePendingWifi(char* outSsid, size_t ssidSize,
+                                      char* outPass, size_t passSize,
+                                      bool& outReboot) {
+  if (!pendingWifiReady_.load(std::memory_order_acquire)) return false;
+  copyStr(outSsid, ssidSize, pendingWifiSsid_);
+  copyStr(outPass, passSize, pendingWifiPass_);
+  outReboot = pendingWifiReboot_;
+  pendingWifiPass_[0] = '\0';
+  pendingWifiReady_.store(false, std::memory_order_release);
+  return true;
+}
+
+bool CloudManager::pollAdminWifiSecret(const CloudCredentials& creds) {
+  if (pendingWifiReady_.load(std::memory_order_acquire)) return false;
+  char url[320];
+  snprintf(url, sizeof(url), "%s/adminSecrets/%s/wifi.json?auth=%s",
+           creds.databaseUrl, creds.deviceId, idToken_.c_str());
+  int code = -1;
+  String resp;
+  if (!httpRequest("GET", url, nullptr, nullptr, code, resp)) {
+    return false;
+  }
+  if (resp.length() == 0 || resp == "null") {
+    return false;
+  }
+
+  JsonDocument doc;
+  if (deserializeJson(doc, resp) != DeserializationError::Ok ||
+      !doc.is<JsonObject>()) {
+    return false;
+  }
+  const char* ssid = doc["ssid"] | "";
+  const char* pass = doc["password"] | "";
+  const bool wantReboot = doc["reboot"] | true;
+  if (ssid[0] == '\0' || strlen(ssid) > 32 || strlen(pass) > 63) {
+    return false;
+  }
+
+  // Delete secret from Firebase immediately before handing to Core 1.
+  int delCode = -1;
+  String delResp;
+  httpRequest("DELETE", url, nullptr, nullptr, delCode, delResp, false);
+
+  copyStr(pendingWifiSsid_, sizeof(pendingWifiSsid_), ssid);
+  copyStr(pendingWifiPass_, sizeof(pendingWifiPass_), pass);
+  pendingWifiReboot_ = wantReboot;
+  pendingWifiReady_.store(true, std::memory_order_release);
+  Serial.printf("[CLOUD] Received admin Wi-Fi switch for SSID '%s' (secret deleted from RTDB)\n",
+                pendingWifiSsid_);
+  return true;
 }
 
 bool CloudManager::pollCommands(const CloudCredentials& creds,
@@ -1275,7 +1333,9 @@ void CloudManager::taskLoop() {
       ntpWaitStartMs_ = millis();
       nextNetAttemptMs_ = 0;
       nextHeapAttemptMs_ = 0;
-      netRetry_.reset();
+      lastPollMs_ = 0;
+  lastWifiSecretPollMs_ = 0;
+  netRetry_.reset();
       if (state_ != CloudState::CONNECTING) {
         resetTlsSocket();
         setState(CloudState::CONNECTING);
@@ -1465,7 +1525,16 @@ void CloudManager::taskLoop() {
       continue;
     }
 
-    // Priority 7: Prune at most ONE old ACK from RTDB ring when otherwise idle.
+    // Priority 7: Check for pending Admin Wi-Fi switch every 10s when idle.
+    if (static_cast<uint32_t>(millis() - lastWifiSecretPollMs_) >= 10000u) {
+      lastWifiSecretPollMs_ = millis();
+      if (pollAdminWifiSecret(creds)) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
+    }
+
+    // Priority 8: Prune at most ONE old ACK from RTDB ring when otherwise idle.
     if (pruneOneAck(creds)) {
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;

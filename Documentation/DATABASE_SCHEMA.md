@@ -31,6 +31,7 @@ Firebase Realtime Database (RTDB) security rules. Change it first, then change c
     diag/                         device-written Self-Run Diagnostics report (boot, RUN_DIAG, Serial `diag`)
     heartbeat/                    device-written liveness
     emergency/                    device-written emergency latch state
+    adminSecrets/{deviceId}/wifi  admin-written pending Wi-Fi change (top-level so viewer+ /devices read never cascades)
 ```
 
 **Safety rule:** the device NEVER reconciles itself to `desiredState`. `desiredState` only
@@ -233,6 +234,14 @@ Key format: `fb<epochMs>-<4..12 lowercase alphanum>` (regex `^fb[0-9]{10,14}-[a-
 }
 ```
 Validation: `name` 2..60 chars, `role` enum, `rating` integer 1..5, `message` 1..400 chars, `createdAt === now`, optional `project` ≤ 40 chars.
+
+### 2.15 `/adminSecrets/{deviceId}/wifi` (Cloud Admin Wi-Fi Switch)
+- **Read:** `admin` or the device account only (`viewer` and `operator` denied).
+- **Write:** `admin` create/overwrite, or device delete-only after saving to NVS.
+```json
+{ "ssid": "Exhibition-Hotspot", "password": "...", "reboot": true, "at": { ".sv": "timestamp" } }
+```
+ESP32 polls every ~10 s when idle, immediately deletes this node after reading, stores credentials permanently in NVS (`w2w4`), and reboots only if all actuators are OFF.
 
 ---
 

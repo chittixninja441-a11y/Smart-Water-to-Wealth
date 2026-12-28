@@ -682,6 +682,33 @@ void loop() {
 
   pollSerialConsole();
 
+  // Apply Cloud Admin Wi-Fi switch (already deleted from Firebase RTDB)
+  {
+    char newSsid[33] = "";
+    char newPass[65] = "";
+    bool wantReboot = true;
+    if (gCloud.consumePendingWifi(newSsid, sizeof(newSsid), newPass,
+                                  sizeof(newPass), wantReboot)) {
+      if (gConfig.setWifi(newSsid, newPass)) {
+        Serial.printf("[CLOUD] Saved new Wi-Fi SSID '%s' in NVS\n", newSsid);
+        if (wantReboot) {
+          const bool anyOn = gReported.stage1On || gReported.stage3On ||
+                             gReported.stage4On || gReported.stage5On;
+          if (!anyOn) {
+            Serial.println("[CLOUD] Outputs OFF -> rebooting to connect...");
+            Serial.flush();
+            delay(150);
+            ESP.restart();
+          } else {
+            Serial.println("[CLOUD] Reboot skipped (outputs ON); new Wi-Fi applies on next reboot");
+          }
+        }
+      } else {
+        Serial.println("[CLOUD] Failed to save incoming Wi-Fi SSID to NVS");
+      }
+    }
+  }
+
   if (gShared.hasStagedDirty()) {
     const uint32_t pubMs = millis();
     gLastSnapshotMs = pubMs;

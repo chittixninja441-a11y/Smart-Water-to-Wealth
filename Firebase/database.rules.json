@@ -65,6 +65,36 @@
         }
       }
     },
+    "adminSecrets": {
+      ".read": false,
+      ".write": false,
+      "$deviceId": {
+        ".validate": "$deviceId.matches(/^[a-z0-9-]{3,32}$/)",
+        "wifi": {
+          ".read": "(auth != null && root.child('roles').child(auth.uid).val() === 'admin') || (auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid)",
+          ".write": "((auth != null && root.child('roles').child(auth.uid).val() === 'admin') && newData.exists()) || ((auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid) && !newData.exists())",
+          ".validate": "newData.hasChildren(['ssid', 'password', 'reboot', 'at'])",
+          "ssid": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 32"
+          },
+          "password": {
+            ".validate": "newData.isString() && newData.val().length <= 63"
+          },
+          "reboot": {
+            ".validate": "newData.isBoolean()"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() === now"
+          },
+          "$other": {
+            ".validate": "false"
+          }
+        },
+        "$other": {
+          ".validate": "false"
+        }
+      }
+    },
     "devices": {
       ".read": "(auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator' || root.child('roles').child(auth.uid).val() === 'viewer'))",
       "$deviceId": {

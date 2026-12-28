@@ -1009,3 +1009,31 @@ test('exhibition /feedback allows public create-only, viewer+ read, admin delete
   await assertFails(remove(ref(adminDb, '/feedback')));
   await assertSucceeds(remove(ref(adminDb, `/feedback/${fbId}`)));
 });
+
+test('adminSecrets/wifi is readable/writable only by admin and consumed/deleted by device', async () => {
+  const adminDb = ctxDb(UID_ADMIN);
+  const opDb = ctxDb(UID_OP1);
+  const viewerDb = ctxDb(UID_VIEWER);
+  const devDb = ctxDb(UID_DEV_A);
+  const p = `/adminSecrets/${DEV_A}/wifi`;
+  const payload = {
+    ssid: 'Exhibition-WiFi',
+    password: 'SecretPassword123',
+    reboot: true,
+    at: serverTimestamp(),
+  };
+
+  // Operator & viewer cannot write or read
+  await assertFails(set(ref(opDb, p), payload));
+  await assertFails(set(ref(viewerDb, p), payload));
+  await assertSucceeds(set(ref(adminDb, p), payload));
+  await assertFails(get(ref(viewerDb, p)));
+  await assertFails(get(ref(opDb, p)));
+  await assertFails(get(ref(viewerDb, `/adminSecrets/${DEV_A}`)));
+
+  // Admin & device can read; device cannot overwrite, only delete
+  await assertSucceeds(get(ref(adminDb, p)));
+  await assertSucceeds(get(ref(devDb, p)));
+  await assertFails(set(ref(devDb, p), payload));
+  await assertSucceeds(remove(ref(devDb, p)));
+});

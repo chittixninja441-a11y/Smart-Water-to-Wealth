@@ -19,6 +19,10 @@ class CloudManager {
              WifiManager& wifi, const char* resetReason, bool safeMode);
   // Thread-safe: call from Core 1 after updating Firebase credentials at runtime.
   void resetSession();
+  // Thread-safe: Core 1 consumes a pending Cloud Admin Wi-Fi update (already
+  // deleted from Firebase RTDB) to save in NVS and safely reboot if outputs OFF.
+  bool consumePendingWifi(char* outSsid, size_t ssidSize, char* outPass,
+                          size_t passSize, bool& outReboot);
 
   CloudState state() const { return state_; }
 
@@ -41,6 +45,7 @@ class CloudManager {
   bool refreshIdToken(const CloudCredentials& creds);
   bool bootstrapAfterAuth(const CloudCredentials& creds);
   bool pollCommands(const CloudCredentials& creds, uint8_t& outEnqueued);
+  bool pollAdminWifiSecret(const CloudCredentials& creds);
   bool processAcks(const CloudCredentials& creds, uint8_t maxAcks,
                    uint8_t& outProcessed);
   bool pushUrgentDirtyNodes(const CloudCredentials& creds,
@@ -111,6 +116,7 @@ class CloudManager {
   HttpAuthErrorKind lastAuthError_ = HttpAuthErrorKind::NONE;
 
   uint32_t lastPollMs_ = 0;
+  uint32_t lastWifiSecretPollMs_ = 0;
   uint32_t lastTelemetryMs_ = 0;
   uint32_t lastHeartbeatMs_ = 0;
   uint32_t hbSeq_ = 0;
@@ -140,6 +146,12 @@ class CloudManager {
   bool hasPendingAlertLog_ = false;
   uint8_t pendingAlertLogAttempts_ = 0;
   AlertLogEvent pendingAlertLog_{};
+
+  // Single-slot SPSC handoff for Cloud Admin Wi-Fi switch (Core 0 -> Core 1).
+  std::atomic<bool> pendingWifiReady_{false};
+  char pendingWifiSsid_[33] = "";
+  char pendingWifiPass_[65] = "";
+  bool pendingWifiReboot_ = true;
 };
 
 }  // namespace w2w

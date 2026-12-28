@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
 import '../../domain/models/connection_status.dart';
 import '../../domain/models/device_snapshot.dart';
+import '../../domain/models/telemetry.dart';
 import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/connectivity_banner.dart';
 import '../../shared/widgets/section_card.dart';
@@ -246,6 +247,23 @@ class DashboardScreen extends ConsumerWidget {
                         : 'SIMULATED value',
                     icon: Icons.opacity_rounded,
                     color: AppColors.warning,
+                    badge: simMode ? 'DEMO SIM' : 'SIMULATED',
+                  ),
+                ),
+                SizedBox(
+                  width: cardWidth,
+                  child: _SensorKpiCard(
+                    label: 'Water pH',
+                    value: simMode
+                        ? 'pH ${simulatedPhFromNtu(demo.simTurbidity).toStringAsFixed(1)}'
+                        : (snap.isLive && tel?.turbidity.ntu != null
+                              ? 'pH ${simulatedPhFromNtu(tel!.turbidity.ntu!).toStringAsFixed(1)}'
+                              : '--'),
+                    sublabel: simMode
+                        ? 'DEMO / SIMULATION (no probe)'
+                        : 'SIMULATED value (no probe)',
+                    icon: Icons.science_outlined,
+                    color: AppColors.teal,
                     badge: simMode ? 'DEMO SIM' : 'SIMULATED',
                   ),
                 ),

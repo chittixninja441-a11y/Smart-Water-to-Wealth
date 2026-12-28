@@ -12,6 +12,7 @@ import '../../domain/models/command_ack.dart';
 import '../../domain/models/connection_status.dart';
 import '../../domain/models/device_snapshot.dart';
 import '../../domain/models/display_state.dart';
+import '../../domain/models/telemetry.dart';
 import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/connectivity_banner.dart';
 import '../../shared/widgets/section_card.dart';
@@ -1251,8 +1252,8 @@ class OledPreviewWidget extends StatelessWidget {
         ? 'T:${tel!.dht.tempC!.toStringAsFixed(1)}C  H:${tel.dht.humidity?.toStringAsFixed(0) ?? '--'}%'
         : 'DHT: ${tel?.dht.state ?? 'WAIT'}';
     final ntuLine = tel?.turbidity.ntu != null
-        ? 'NTU: ${tel!.turbidity.ntu!.toStringAsFixed(1)} [SIM]'
-        : 'NTU: -- [SIM]';
+        ? 'NTU:${tel!.turbidity.ntu!.toStringAsFixed(0)} pH:${simulatedPhFromNtu(tel.turbidity.ntu!).toStringAsFixed(1)} [SIM]'
+        : 'NTU:-- pH:-- [SIM]';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisAlignment: MainAxisAlignment.spaceBetween,

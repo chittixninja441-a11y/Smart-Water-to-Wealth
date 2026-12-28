@@ -143,6 +143,26 @@ const rules = {
       },
     },
 
+    // /adminSecrets/{deviceId}/wifi — top-level so /devices/$deviceId/.read (viewer+) never cascades!
+    adminSecrets: {
+      '.read': false,
+      '.write': false,
+      $deviceId: {
+        '.validate': `$deviceId.matches(${DEVICE_ID_RE})`,
+        wifi: {
+          '.read': `${isAdmin} || ${isDevice}`,
+          '.write': `(${isAdmin} && newData.exists()) || (${isDevice} && !newData.exists())`,
+          '.validate': "newData.hasChildren(['ssid', 'password', 'reboot', 'at'])",
+          ssid: v('newData.isString() && newData.val().length >= 1 && newData.val().length <= 32'),
+          password: str(63),
+          reboot: bool,
+          at: v('newData.isNumber() && newData.val() === now'),
+          $other: deny,
+        },
+        $other: deny,
+      },
+    },
+
     devices: {
       '.read': isViewer,
       $deviceId: {

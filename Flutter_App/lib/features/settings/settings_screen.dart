@@ -237,6 +237,77 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Future<void> _provisionWifiCloud(bool outputsOn) async {
+    final ssid = _wifiSsidCtrl.text.trim();
+    final pass = _wifiPassCtrl.text;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (ssid.isEmpty || ssid.length > 32) {
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('Enter a valid Wi-Fi SSID (1–32 characters).'),
+          backgroundColor: AppColors.emergency,
+        ),
+      );
+      return;
+    }
+    if (pass.length > 63) {
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('Wi-Fi password must be 63 characters or fewer.'),
+          backgroundColor: AppColors.emergency,
+        ),
+      );
+      return;
+    }
+    final cfg = ref.read(appPreferencesProvider).firebaseConfig;
+    final authClient = ref.read(firebaseAuthClientProvider);
+    final rtdbClient = ref.read(rtdbClientProvider);
+    final sessionRes = await authClient.ensureValidSession(cfg);
+    if (!mounted) return;
+    switch (sessionRes) {
+      case Err(:final failure):
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(failure.message),
+            backgroundColor: AppColors.emergency,
+          ),
+        );
+      case Ok(:final value):
+        final res = await rtdbClient.putJson(
+          config: cfg,
+          path: 'adminSecrets/${cfg.deviceId}/wifi',
+          idToken: value.idToken,
+          body: {
+            'ssid': ssid,
+            'password': pass,
+            'reboot': !outputsOn,
+            'at': {'.sv': 'timestamp'},
+          },
+        );
+        _wifiPassCtrl.clear();
+        if (!mounted) return;
+        switch (res) {
+          case Ok():
+            messenger?.showSnackBar(
+              SnackBar(
+                content: Text(
+                  outputsOn
+                      ? 'Wi-Fi queued in Cloud (auto-deleted by ESP32). Turn outputs OFF and reboot to apply.'
+                      : 'Wi-Fi sent via Cloud Admin. ESP32 saves to NVS, deletes the secret, and reboots in ~10s.',
+                ),
+              ),
+            );
+          case Err(:final failure):
+            messenger?.showSnackBar(
+              SnackBar(
+                content: Text(failure.message),
+                backgroundColor: AppColors.emergency,
+              ),
+            );
+        }
+    }
+  }
+
   Future<void> _provisionWifi(PairedDevice paired, bool outputsOn) async {
     final ssid = _wifiSsidCtrl.text.trim();
     final pass = _wifiPassCtrl.text;
@@ -673,36 +744,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               if (paired != null) ...[
                 const Divider(height: 24),
                 const Text(
-                  'Change ESP32 Wi-Fi (No Reflash — Saved in NVS)',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Update hotspot SSID/password anytime without uploading code. Persists across reboots.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _wifiSsidCtrl,
-                  decoration: const InputDecoration(labelText: 'Wi-Fi SSID'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _wifiPassCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Wi-Fi Password',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      _provisionWifi(paired, snap.reportedState.anyOutputOn),
-                  icon: const Icon(Icons.wifi_rounded),
-                  label: const Text('Save Wi-Fi & Reboot (if outputs OFF)'),
-                ),
-                const Divider(height: 24),
-                const Text(
                   'Provision Cloud Account to ESP32',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                 ),
@@ -731,6 +772,95 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+
+        // Always-visible ESP32 Wi-Fi Switch (Local HMAC or Cloud Admin)
+        Builder(
+          builder: (context) {
+            final authRole = ref.watch(authControllerProvider).effectiveRole;
+            final isCloudAdmin =
+                ref.watch(authControllerProvider).session != null &&
+                authRole == UserRole.admin &&
+                ref.watch(appPreferencesProvider).firebaseConfig.isConfigured;
+            final canDirect = paired != null;
+            final canSwitch = canDirect || isCloudAdmin;
+            final modeLabel = canDirect
+                ? 'Direct Local Wi-Fi (Encrypted HMAC)'
+                : (isCloudAdmin
+                      ? 'Cloud Admin (Auto-deleted from Firebase after save)'
+                      : 'Requires Admin Cloud login or Local Wi-Fi Pairing');
+            final modeColor = canDirect
+                ? AppColors.cyan
+                : (isCloudAdmin ? AppColors.running : AppColors.warning);
+
+            return SectionCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SectionHeader(
+                    title: 'Change ESP32 Wi-Fi (No Reflash)',
+                    subtitle: 'Saved permanently in ESP32 NVS — works for home & exhibition hotspots',
+                    icon: Icons.wifi_password_rounded,
+                    accent: AppColors.teal,
+                  ),
+                  const SizedBox(height: 8),
+                  StatusPill(
+                    label: modeLabel,
+                    color: modeColor,
+                    icon: canDirect
+                        ? Icons.wifi_lock_rounded
+                        : Icons.cloud_done_rounded,
+                    compact: true,
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    key: const Key('settings_wifi_ssid_field'),
+                    controller: _wifiSsidCtrl,
+                    enabled: canSwitch,
+                    decoration: const InputDecoration(
+                      labelText: 'New Wi-Fi SSID (Hotspot / Router Name)',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('settings_wifi_pass_field'),
+                    controller: _wifiPassCtrl,
+                    enabled: canSwitch,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'New Wi-Fi Password',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'If the password is mistyped, ESP32 automatically turns ON W2W-Setup-XXXX (192.168.4.1) so you can fix it.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    key: const Key('settings_save_wifi_btn'),
+                    onPressed: !canSwitch
+                        ? null
+                        : () => canDirect
+                              ? _provisionWifi(
+                                  paired,
+                                  snap.reportedState.anyOutputOn,
+                                )
+                              : _provisionWifiCloud(
+                                  snap.reportedState.anyOutputOn,
+                                ),
+                    icon: const Icon(Icons.wifi_rounded),
+                    label: Text(
+                      canDirect
+                          ? 'Save Wi-Fi & Reboot (Local)'
+                          : 'Send Wi-Fi via Cloud & Reboot',
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
         const SizedBox(height: 12),
 

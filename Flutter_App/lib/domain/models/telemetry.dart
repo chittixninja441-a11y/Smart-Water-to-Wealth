@@ -68,6 +68,11 @@ class DhtReading {
   }
 }
 
+/// Derives simulated post-filtration water pH (5.8 raw -> 7.2 filtered) from
+/// NTU when no physical pH probe is installed. Always label as SIMULATED.
+double simulatedPhFromNtu(double ntu) =>
+    (7.2 - ((ntu - 5.0) / 75.0) * 1.4).clamp(5.5, 7.6);
+
 class TurbidityReading {
   final double? ntu;
   final bool simulated;

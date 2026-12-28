@@ -245,8 +245,11 @@ void OledManager::drawSensorsPage(const TelemetrySnapshot& snap) {
     snprintf(buf, sizeof(buf), "DHT: %s", toString(snap.dht.state));
   }
   u8_->drawStr(0, 46, buf);
-  snprintf(buf, sizeof(buf), "NTU: %.1f [%s]", snap.turbidity.ntu,
-           snap.turbidity.simulated ? "SIM" : "SNS");
+  float simPh = 7.2f - ((snap.turbidity.ntu - 5.0f) / 75.0f) * 1.4f;
+  if (simPh < 5.5f) simPh = 5.5f;
+  if (simPh > 7.6f) simPh = 7.6f;
+  snprintf(buf, sizeof(buf), "NTU:%.0f pH:%.1f [%s]", snap.turbidity.ntu,
+           simPh, snap.turbidity.simulated ? "SIM" : "SNS");
   u8_->drawStr(0, 59, buf);
 }
 
