@@ -880,6 +880,11 @@ test('SET_OLED_IMAGE and IMAGE display mode are rejected after removal', async (
     ref(devDb, `/devices/${DEV_A}/display`),
     validDisplay({ mode: 'AUTO', hasImage: true, imageHash: validHash })
   ));
+  // Custom OLED EYES mode is allowed.
+  await assertSucceeds(set(
+    ref(devDb, `/devices/${DEV_A}/display`),
+    validDisplay({ mode: 'EYES' })
+  ));
 });
 
 test('RUN_DIAG command and device /diag node enforce roles and schema', async () => {

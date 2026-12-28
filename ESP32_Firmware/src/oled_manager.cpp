@@ -166,7 +166,9 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
     autoPage_ = static_cast<uint8_t>((autoPage_ + 1) % 60);
   }
 
-  if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < OLED_REFRESH_MS) {
+  const uint32_t refreshMs =
+      (displayState.mode == DisplayMode::EYES) ? 120u : OLED_REFRESH_MS;
+  if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < refreshMs) {
     return expired;
   }
   lastDrawMs_ = nowMonoMs;
@@ -180,7 +182,7 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
   }
   i2cFailCount_ = 0;
 
-  drawFrame(snap, displayState, autoPage_);
+  drawFrame(snap, displayState, autoPage_, nowMonoMs);
   return expired;
 }
 
@@ -413,32 +415,110 @@ void OledManager::drawCustomPage(const DisplayState& d) {
   }
 }
 
+void OledManager::drawEyesPage(uint32_t nowMonoMs) {
+  // Lightweight procedural robot/emoji eyes (DEX-BUDDY style):
+  // looks center -> left -> right -> up-left -> center with smooth blinks.
+  const uint32_t cycleMs = nowMonoMs % 9600u;
+  int8_t gazeX = 0;
+  int8_t gazeY = 0;
+  if (cycleMs < 1800u) {
+    gazeX = 0; gazeY = 0;
+  } else if (cycleMs < 3200u) {
+    gazeX = -10; gazeY = 0;
+  } else if (cycleMs < 4600u) {
+    gazeX = 10; gazeY = 0;
+  } else if (cycleMs < 5800u) {
+    gazeX = -6; gazeY = -6;
+  } else if (cycleMs < 7000u) {
+    gazeX = 6; gazeY = -5;
+  } else if (cycleMs < 8200u) {
+    gazeX = 0; gazeY = 4;
+  } else {
+    gazeX = 0; gazeY = 0;
+  }
+
+  // Smooth periodic blink (twice per ~9.6s cycle, ~240ms each)
+  const uint32_t b1 = nowMonoMs % 4200u;
+  uint8_t eyeH = 30;
+  if (b1 > 3960u) {
+    const uint32_t phase = b1 - 3960u;
+    eyeH = (phase < 80u || phase > 160u) ? 14 : 4;
+  }
+  const int eyeW = 30;
+  const int radius = (eyeH >= 12) ? 8 : 2;
+  const int leftX = 24 + gazeX;
+  const int rightX = 74 + gazeX;
+  const int topY = 17 + gazeY + (30 - static_cast<int>(eyeH)) / 2;
+
+  u8_->setDrawColor(1);
+  u8_->drawRBox(leftX, topY, eyeW, eyeH, radius);
+  u8_->drawRBox(rightX, topY, eyeW, eyeH, radius);
+
+  // Subtle cute specular highlight when eyes are open
+  if (eyeH >= 18) {
+    u8_->setDrawColor(0);
+    u8_->drawDisc(leftX + 9, topY + 9, 3);
+    u8_->drawDisc(rightX + 9, topY + 9, 3);
+    u8_->setDrawColor(1);
+  }
+}
+
+void OledManager::drawMoodEyes(uint8_t mood) {
+  // Compact expressive eyes placed cleanly in upper area (y=17..37).
+  // mood 1 = sad / upset (software crash / SAFE_MODE)
+  // mood 2 = angry (gas / temp / emergency alert)
+  const int lx = 30;
+  const int rx = 74;
+  const int ey = 17;
+  const int ew = 24;
+  const int eh = 18;
+
+  u8_->setDrawColor(1);
+  u8_->drawRBox(lx, ey, ew, eh, 5);
+  u8_->drawRBox(rx, ey, ew, eh, 5);
+
+  u8_->setDrawColor(0);
+  if (mood == 2) {
+    // Angry inward-slanting eyebrow cutouts
+    u8_->drawTriangle(lx - 1, ey - 1, lx + ew + 1, ey - 1, lx + ew + 1, ey + 9);
+    u8_->drawTriangle(rx - 1, ey - 1, rx + ew + 1, ey - 1, rx - 1, ey + 9);
+  } else {
+    // Sad / upset outward-drooping eyebrow cutouts
+    u8_->drawTriangle(lx - 1, ey - 1, lx + ew + 1, ey - 1, lx - 1, ey + 9);
+    u8_->drawTriangle(rx - 1, ey - 1, rx + ew + 1, ey - 1, rx + ew + 1, ey + 9);
+  }
+  u8_->setDrawColor(1);
+}
+
 void OledManager::drawAlertOverride(const TelemetrySnapshot& snap) {
-  u8_->drawBox(0, 0, 128, 14);
+  u8_->drawBox(0, 0, 128, 13);
   u8_->setDrawColor(0);
   u8_->setFont(u8g2_font_6x10_tf);
   const char* hdr = snap.safeMode ? "!! SAFE MODE !!" : "!! ALERT ACTIVE !!";
   const int w = u8_->getStrWidth(hdr);
-  u8_->drawStr((128 - w) / 2, 11, hdr);
+  u8_->drawStr((128 - w) / 2, 10, hdr);
   u8_->setDrawColor(1);
 
-  u8_->setFont(u8g2_font_6x10_tf);
-  char buf[32];
-  if (snap.emergency.latched) {
-    snprintf(buf, sizeof(buf), "LOCK: %s", toString(snap.reported.safetyLock));
-    u8_->drawStr(0, 30, buf);
-    u8_->setFont(u8g2_font_5x8_tf);
-    snprintf(buf, sizeof(buf), "%.24s", snap.emergency.reason);
-    u8_->drawStr(0, 42, buf);
-  }
+  // Expressive mood eyes: sad/upset on SAFE_MODE crash, angry on real alert.
+  drawMoodEyes(snap.safeMode ? 1 : 2);
+
   u8_->setFont(u8g2_font_5x8_tf);
+  char buf[36];
+  if (snap.emergency.latched) {
+    snprintf(buf, sizeof(buf), "LOCK:%s %.14s",
+             toString(snap.reported.safetyLock), snap.emergency.reason);
+    u8_->drawStr(0, 48, buf);
+  } else if (snap.safeMode) {
+    u8_->drawStr(16, 48, "Crash loop - check ESP");
+  }
   snprintf(buf, sizeof(buf), "MQ2:%u(%s) T:%.1fC", snap.gas.raw,
            toString(snap.gas.state), snap.dht.tempC);
-  u8_->drawStr(0, 56, buf);
+  u8_->drawStr(0, 60, buf);
 }
 
 void OledManager::drawFrame(const TelemetrySnapshot& snap,
-                            const DisplayState& d, uint8_t autoPage) {
+                            const DisplayState& d, uint8_t autoPage,
+                            uint32_t nowMonoMs) {
   u8_->clearBuffer();
 
   const bool criticalOverride =
@@ -467,6 +547,9 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
         break;
       case DisplayMode::TEAM:
         drawTeamPage(d, autoPage);
+        break;
+      case DisplayMode::EYES:
+        drawEyesPage(nowMonoMs);
         break;
       case DisplayMode::AUTO: {
         const uint8_t p = static_cast<uint8_t>(autoPage % 4u);

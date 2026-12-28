@@ -603,7 +603,7 @@
         "display": {
           ".validate": "newData.hasChildren()",
           "mode": {
-            ".validate": "newData.isString() && newData.val().matches(/^(AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM)$/)"
+            ".validate": "newData.isString() && newData.val().matches(/^(AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM|EYES)$/)"
           },
           "text": {
             ".validate": "newData.isString() && newData.val().length <= 63"

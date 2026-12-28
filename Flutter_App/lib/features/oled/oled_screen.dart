@@ -649,6 +649,8 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                     'Pins live MQ-2 gas, DHT11 temp/humidity, and turbidity readings on the OLED.',
                   DisplayMode.alerts =>
                     'Pins active safety alarms & fault codes on the OLED.',
+                  DisplayMode.eyes =>
+                    'Custom animated robot eyes (looking around & blinking). Shown only when selected; angry eyes appear on alerts and sad eyes on crash/safe mode.',
                   _ => '',
                 },
                 style: const TextStyle(fontSize: 12),
@@ -1190,6 +1192,45 @@ class OledPreviewWidget extends StatelessWidget {
 
       case DisplayMode.alerts:
         return _buildAlertsPage(pixel);
+
+      case DisplayMode.eyes:
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (var i = 0; i < 2; i++)
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: pixel,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: const Alignment(-0.35, -0.35),
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF061018),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'EYES (CUSTOM)',
+              style: TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w700,
+                color: pixel.withValues(alpha: 0.7),
+              ),
+            ),
+          ],
+        );
 
       case DisplayMode.telemetry:
         return _buildSensorsPage(pixel);

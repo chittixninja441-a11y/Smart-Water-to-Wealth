@@ -116,7 +116,7 @@ void ConfigManager::loadLocked() {
   display_.driver = static_cast<OledDriver>(
       prefs.getUChar("d_drv", static_cast<uint8_t>(OledDriver::SH1106)));
   if (static_cast<uint8_t>(display_.mode) >
-      static_cast<uint8_t>(DisplayMode::TEAM)) {
+      static_cast<uint8_t>(DisplayMode::EYES)) {
     display_.mode = DisplayMode::AUTO;
   }
 

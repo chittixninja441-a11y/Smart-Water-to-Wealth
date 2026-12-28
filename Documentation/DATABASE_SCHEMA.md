@@ -160,11 +160,11 @@ Command ID format: `c<epochMs>-<8 lowercase hex>` (regex `^c[0-9]{10,14}-[0-9a-f
 
 ### 2.9 `display`
 ```json
-{ "mode": "AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM", "text": "Welcome to LCIT", "durationS": 30,
+{ "mode": "AUTO|LOGO|DEVELOPER|TELEMETRY|CUSTOM|ALERTS|TEAM|EYES", "text": "Welcome to LCIT", "durationS": 30,
   "driver": "SH1106|SSD1306", "i2cAddress": "0x3C", "detected": true,
   "appliedAt": 0, "revision": 3 }
 ```
-`text`: ≤ 63 printable ASCII chars (in `TEAM` mode, empty uses the built-in 5-member list; otherwise `;`/`,`-separated names). `durationS` 0 (permanent) … 3600. After expiry → `AUTO` (shown as **Live** in the app UI, rotating Stages, Sensors, Network/Cloud, and Alerts pages). Custom image upload (`SET_OLED_IMAGE` / `IMAGE`) was removed to simplify exhibition operation and keep firmware/cloud payloads lean.
+`text`: ≤ 63 printable ASCII chars (in `TEAM` mode, empty uses the built-in 5-member list; otherwise `;`/`,`-separated names). `durationS` 0 (permanent) … 3600. After expiry → `AUTO` (shown as **Live** in the app UI, rotating Stages, Sensors, Network/Cloud, and Alerts pages). `EYES` is a **manual/custom** animated emoji-eyes mode (looking around + blinking; never included in `AUTO`). Active critical alerts automatically show **angry** eyes alongside the alert header; `SAFE_MODE` (crash loop) shows **sad/upset** eyes. Custom image upload (`SET_OLED_IMAGE` / `IMAGE`) was removed to simplify exhibition operation and keep firmware/cloud payloads lean.
 
 ### 2.10 `heartbeat`
 ```json

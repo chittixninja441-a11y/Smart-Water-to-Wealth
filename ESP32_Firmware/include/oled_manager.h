@@ -30,7 +30,7 @@ class OledManager {
   bool probeAddress(uint8_t addr7, uint32_t clockHz);
   bool initController(OledDriver driver);
   void drawFrame(const TelemetrySnapshot& snap, const DisplayState& d,
-                 uint8_t autoPage);
+                 uint8_t autoPage, uint32_t nowMonoMs);
   void drawHeader(const char* title, const TelemetrySnapshot& snap);
   void drawStagesPage(const TelemetrySnapshot& snap);
   void drawSensorsPage(const TelemetrySnapshot& snap);
@@ -40,6 +40,8 @@ class OledManager {
   void drawDeveloperPage();
   void drawTeamPage(const DisplayState& d, uint8_t pageIdx);
   void drawCustomPage(const DisplayState& d);
+  void drawEyesPage(uint32_t nowMonoMs);
+  void drawMoodEyes(uint8_t mood);  // 1 = sad/crash, 2 = angry/alert
   void drawAlertOverride(const TelemetrySnapshot& snap);
 
   U8G2* u8_ = nullptr;
