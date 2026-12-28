@@ -709,6 +709,15 @@ void loop() {
     }
   }
 
+  // Show brief OLED thank-you reaction when new exhibition feedback arrives
+  {
+    char fbName[28] = "";
+    uint8_t fbRating = 5;
+    if (gCloud.consumePendingFeedback(fbName, sizeof(fbName), fbRating)) {
+      gOled.showFeedbackReaction(fbName, fbRating, millis(), 7500u);
+    }
+  }
+
   if (gShared.hasStagedDirty()) {
     const uint32_t pubMs = millis();
     gLastSnapshotMs = pubMs;

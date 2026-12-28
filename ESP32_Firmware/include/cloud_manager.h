@@ -23,6 +23,9 @@ class CloudManager {
   // deleted from Firebase RTDB) to save in NVS and safely reboot if outputs OFF.
   bool consumePendingWifi(char* outSsid, size_t ssidSize, char* outPass,
                           size_t passSize, bool& outReboot);
+  // Thread-safe: Core 1 consumes a newly submitted exhibition feedback entry
+  // to show a brief "Thank you <name>!" reaction with mood eyes on OLED.
+  bool consumePendingFeedback(char* outName, size_t nameSize, uint8_t& outRating);
 
   CloudState state() const { return state_; }
 
@@ -46,6 +49,7 @@ class CloudManager {
   bool bootstrapAfterAuth(const CloudCredentials& creds);
   bool pollCommands(const CloudCredentials& creds, uint8_t& outEnqueued);
   bool pollAdminWifiSecret(const CloudCredentials& creds);
+  bool pollLatestFeedback(const CloudCredentials& creds);
   bool processAcks(const CloudCredentials& creds, uint8_t maxAcks,
                    uint8_t& outProcessed);
   bool pushUrgentDirtyNodes(const CloudCredentials& creds,
@@ -117,6 +121,7 @@ class CloudManager {
 
   uint32_t lastPollMs_ = 0;
   uint32_t lastWifiSecretPollMs_ = 0;
+  uint32_t lastFeedbackPollMs_ = 0;
   uint32_t lastTelemetryMs_ = 0;
   uint32_t lastHeartbeatMs_ = 0;
   uint32_t hbSeq_ = 0;
@@ -152,6 +157,13 @@ class CloudManager {
   char pendingWifiSsid_[33] = "";
   char pendingWifiPass_[65] = "";
   bool pendingWifiReboot_ = true;
+
+  // Live exhibition feedback reaction state (persists across Wi-Fi reconnects).
+  bool feedbackSeeded_ = false;
+  char lastFeedbackKey_[32] = "";
+  std::atomic<bool> pendingFbReady_{false};
+  char pendingFbName_[28] = "";
+  uint8_t pendingFbRating_ = 5;
 };
 
 }  // namespace w2w

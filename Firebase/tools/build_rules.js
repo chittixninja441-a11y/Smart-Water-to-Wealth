@@ -126,9 +126,9 @@ const rules = {
       },
     },
 
-    // /feedback/{entryId} — exhibition QR feedback (public create-only, viewer+ read, admin delete)
+    // /feedback/{entryId} — exhibition QR feedback (public create-only, viewer+/default-device read, admin delete)
     feedback: {
-      '.read': isViewer,
+      '.read': `${isViewer} || (auth != null && root.child('deviceAccounts').child('w2w-esp32-01').val() === auth.uid)`,
       '.write': false,
       $entryId: {
         '.write': `(!data.exists() && newData.exists() && $entryId.matches(${FEEDBACK_ID_RE})) || (${isAdmin} && !newData.exists())`,

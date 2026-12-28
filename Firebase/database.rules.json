@@ -37,7 +37,7 @@
       }
     },
     "feedback": {
-      ".read": "(auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator' || root.child('roles').child(auth.uid).val() === 'viewer'))",
+      ".read": "(auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator' || root.child('roles').child(auth.uid).val() === 'viewer')) || (auth != null && root.child('deviceAccounts').child('w2w-esp32-01').val() === auth.uid)",
       ".write": false,
       "$entryId": {
         ".write": "(!data.exists() && newData.exists() && $entryId.matches(/^fb[0-9]{10,14}-[a-z0-9]{4,12}$/)) || ((auth != null && root.child('roles').child(auth.uid).val() === 'admin') && !newData.exists())",

@@ -64,6 +64,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
   final _textCtrl = TextEditingController();
   double _durationS = 0;
   int _teamPreviewPage = 0;
+  String _eyesMood = ''; // '' = Auto Mix, 'LASER' | 'HAPPY' | 'SAD'
   bool _initialized = false;
   Timer? _rotateTimer;
 
@@ -124,17 +125,18 @@ class _OledScreenState extends ConsumerState<OledScreen> {
         ? (rawText.trim().isEmpty
               ? _encodeTeamPayload(team)
               : sanitizeOledText(rawText, maxLength: AppConfig.oledMaxTextLength))
-        : (mode == DisplayMode.logo ||
-                  mode == DisplayMode.auto ||
-                  mode == DisplayMode.developer ||
-                  mode == DisplayMode.telemetry ||
-                  mode == DisplayMode.alerts ||
-                  mode == DisplayMode.eyes
-              ? ''
-              : sanitizeOledText(
-                  rawText,
-                  maxLength: AppConfig.oledMaxTextLength,
-                ));
+        : (mode == DisplayMode.eyes
+              ? _eyesMood
+              : (mode == DisplayMode.logo ||
+                        mode == DisplayMode.auto ||
+                        mode == DisplayMode.developer ||
+                        mode == DisplayMode.telemetry ||
+                        mode == DisplayMode.alerts
+                    ? ''
+                    : sanitizeOledText(
+                        rawText,
+                        maxLength: AppConfig.oledMaxTextLength,
+                      )));
 
     setState(() {
       _selectedMode = mode;
@@ -238,6 +240,9 @@ class _OledScreenState extends ConsumerState<OledScreen> {
               netLabel: netLabel,
               netColor: netColor,
               appVersion: appVersion,
+              onApplyEyesMood: (role.canControl && snap.isLive && !pending)
+                  ? (m) => _sendMode(DisplayMode.eyes, text: m)
+                  : null,
             );
             final controlsCard = _buildControlsCard(
               context,
@@ -288,6 +293,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
     required String netLabel,
     required Color netColor,
     required String appVersion,
+    ValueChanged<String>? onApplyEyesMood,
   }) {
     final activeStages = snap.reportedState.activeOutputCount;
     return SectionCard(
@@ -331,6 +337,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                 snapshot: snap,
                 teamMembers: teamMembers,
                 teamPage: _teamPreviewPage,
+                eyesMood: _eyesMood,
                 appVersion: appVersion,
               ),
             ),
@@ -348,6 +355,32 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                   label: Text(page.label),
                   selected: _livePage == page,
                   onSelected: (_) => setState(() => _livePage = page),
+                  visualDensity: VisualDensity.compact,
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+          ],
+
+          // Eyes mood selector chips right under preview when in EYES mode
+          if (_selectedMode == DisplayMode.eyes) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: const [
+                ('', 'Auto Mix'),
+                ('LASER', 'Laser Angry'),
+                ('HAPPY', 'Happy ^ ^'),
+                ('SAD', 'Sad'),
+              ].map((opt) {
+                return ChoiceChip(
+                  label: Text(opt.$2),
+                  selected: _eyesMood == opt.$1,
+                  onSelected: (_) {
+                    setState(() => _eyesMood = opt.$1);
+                    onApplyEyesMood?.call(opt.$1);
+                  },
                   visualDensity: VisualDensity.compact,
                 );
               }).toList(),
@@ -902,7 +935,11 @@ class _OledScreenState extends ConsumerState<OledScreen> {
           _InfoRow('Signal (RSSI)', '${net?.rssi ?? 0} dBm'),
           _InfoRow(
             'Cloud Link',
-            net?.cloud == true ? 'ONLINE' : 'OFFLINE / WAIT',
+            net?.cloud == true
+                ? 'ONLINE'
+                : (snap.connectionStatus.state == LivenessState.cloudConnected
+                      ? 'ONLINE (SYNCING)'
+                      : 'OFFLINE / WAIT'),
           ),
           _InfoRow(
             'Free Heap',
@@ -974,6 +1011,7 @@ class OledPreviewWidget extends StatelessWidget {
   final DeviceSnapshot snapshot;
   final List<String> teamMembers;
   final int teamPage;
+  final String eyesMood;
   final String appVersion;
 
   const OledPreviewWidget({
@@ -986,6 +1024,7 @@ class OledPreviewWidget extends StatelessWidget {
     required this.snapshot,
     this.teamMembers = AppConfig.defaultTeamMembers,
     this.teamPage = 0,
+    this.eyesMood = '',
     this.appVersion = AppConfig.appVersionFallback,
   });
 
@@ -1196,7 +1235,11 @@ class OledPreviewWidget extends StatelessWidget {
         return _buildAlertsPage(pixel);
 
       case DisplayMode.eyes:
-        return _AnimatedOledEyes(pixel: pixel, bg: skin.bg);
+        return _AnimatedOledEyes(
+          pixel: pixel,
+          bg: skin.bg,
+          mood: eyesMood,
+        );
 
       case DisplayMode.telemetry:
         return _buildSensorsPage(pixel);
@@ -1338,7 +1381,12 @@ class OledPreviewWidget extends StatelessWidget {
 class _AnimatedOledEyes extends StatefulWidget {
   final Color pixel;
   final Color bg;
-  const _AnimatedOledEyes({required this.pixel, required this.bg});
+  final String mood;
+  const _AnimatedOledEyes({
+    required this.pixel,
+    required this.bg,
+    this.mood = '',
+  });
 
   @override
   State<_AnimatedOledEyes> createState() => _AnimatedOledEyesState();
@@ -1370,6 +1418,7 @@ class _AnimatedOledEyesState extends State<_AnimatedOledEyes> {
         elapsedMs: _elapsedMs,
         pixel: widget.pixel,
         bg: widget.bg,
+        mood: widget.mood,
       ),
       size: Size.infinite,
     );
@@ -1380,11 +1429,13 @@ class _RoboEyesPainter extends CustomPainter {
   final int elapsedMs;
   final Color pixel;
   final Color bg;
+  final String mood;
 
   const _RoboEyesPainter({
     required this.elapsedMs,
     required this.pixel,
     required this.bg,
+    this.mood = '',
   });
 
   double _smooth(double a, double b, double t) {
@@ -1393,11 +1444,120 @@ class _RoboEyesPainter extends CustomPainter {
     return a + (b - a) * e;
   }
 
+  void _paintLaserAngry(
+    Canvas canvas,
+    double sx,
+    double sy,
+    Paint fg,
+    Paint cutout,
+  ) {
+    final phase = elapsedMs % 2800;
+    final charging = phase >= 900 && phase < 1450;
+    final firing = phase >= 1450 && phase < 2500;
+    final shakeX = firing
+        ? (((elapsedMs ~/ 55) & 1) == 1 ? 2.0 : -2.0)
+        : (((elapsedMs ~/ 100) & 1) == 1 ? 1.0 : -1.0);
+    final shakeY = firing ? (((elapsedMs ~/ 75) & 1) == 1 ? 1.0 : -1.0) : 0.0;
+
+    final lcx = (38.0 + shakeX) * sx;
+    final rcx = (90.0 + shakeX) * sx;
+    final cy = (28.0 + shakeY) * sy;
+    final ew = 34.0 * sx;
+    final eh = 28.0 * sy;
+    final r = 6.0 * (sx < sy ? sx : sy);
+
+    for (final cx in [lcx, rcx]) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(cx, cy), width: ew, height: eh),
+          Radius.circular(r),
+        ),
+        fg,
+      );
+    }
+    final pDx = firing ? 0.0 : (phase < 450 ? -3.0 : (phase < 900 ? 3.0 : 0.0));
+    final pY = cy + 2.0 * sy;
+    final pr = 5.0 * (sx < sy ? sx : sy);
+    canvas.drawCircle(Offset(lcx + pDx * sx, pY), pr, cutout);
+    canvas.drawCircle(Offset(rcx + pDx * sx, pY), pr, cutout);
+    final coreR = (firing ? 3.0 : (charging ? 2.0 : 1.0)) * (sx < sy ? sx : sy);
+    canvas.drawCircle(Offset(lcx + pDx * sx, pY), coreR, fg);
+    canvas.drawCircle(Offset(rcx + pDx * sx, pY), coreR, fg);
+
+    // Angry slanted brows
+    final leftBrow = Path()
+      ..moveTo(lcx - ew / 2 - 2 * sx, cy - eh / 2 - 2 * sy)
+      ..lineTo(lcx + ew / 2 + 2 * sx, cy - eh / 2 - 2 * sy)
+      ..lineTo(lcx + ew / 2 + 2 * sx, cy + 2 * sy)
+      ..close();
+    final rightBrow = Path()
+      ..moveTo(rcx - ew / 2 - 2 * sx, cy - eh / 2 - 2 * sy)
+      ..lineTo(rcx + ew / 2 + 2 * sx, cy - eh / 2 - 2 * sy)
+      ..lineTo(rcx - ew / 2 - 2 * sx, cy + 2 * sy)
+      ..close();
+    canvas.drawPath(leftBrow, cutout);
+    canvas.drawPath(rightBrow, cutout);
+
+    if (firing) {
+      final flick = (((elapsedMs ~/ 50) & 1) == 1 ? 2.0 : -2.0) * sx;
+      final beam = Paint()
+        ..color = pixel
+        ..strokeWidth = 3.0 * sx;
+      final ltX = lcx - 10 * sx + flick;
+      final rtX = rcx + 10 * sx - flick;
+      canvas.drawLine(Offset(lcx, pY + 2 * sy), Offset(ltX, 63 * sy), beam);
+      canvas.drawLine(Offset(rcx, pY + 2 * sy), Offset(rtX, 63 * sy), beam);
+      final sparkR = (((elapsedMs ~/ 65) & 1) == 1 ? 4.0 : 6.0) * sx;
+      canvas.drawCircle(Offset(ltX, 62 * sy), sparkR, fg);
+      canvas.drawCircle(Offset(rtX, 62 * sy), sparkR, fg);
+    }
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final sx = size.width / 128.0;
     final sy = size.height / 64.0;
-    final cycle = elapsedMs % 9600;
+    final fg = Paint()..color = pixel;
+    final cutout = Paint()..color = bg;
+
+    final cycle = elapsedMs % 12400;
+    if (mood == 'LASER' || mood == 'ANGRY' || (mood.isEmpty && cycle >= 9600)) {
+      _paintLaserAngry(canvas, sx, sy, fg, cutout);
+      return;
+    }
+
+    if (mood == 'SAD') {
+      final dx = (((elapsedMs % 3200) < 1600) ? -2.0 : 2.0) * sx;
+      final cy = 27.0 * sy;
+      final ew = 28.0 * sx;
+      final eh = 20.0 * sy;
+      for (final cx in [40.0 * sx + dx, 88.0 * sx + dx]) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(center: Offset(cx, cy), width: ew, height: eh),
+            Radius.circular(6 * sx),
+          ),
+          fg,
+        );
+        canvas.drawCircle(Offset(cx, cy + 3 * sy), 5 * sx, cutout);
+        canvas.drawCircle(Offset(cx - 1.5 * sx, cy + 1.5 * sy), 1.3 * sx, fg);
+      }
+      final lb = Path()
+        ..moveTo(40 * sx + dx - ew / 2 - 2 * sx, cy - eh / 2 - 2 * sy)
+        ..lineTo(40 * sx + dx + ew / 2 + 2 * sx, cy - eh / 2 - 2 * sy)
+        ..lineTo(40 * sx + dx - ew / 2 - 2 * sx, cy + 1 * sy)
+        ..close();
+      final rb = Path()
+        ..moveTo(88 * sx + dx - ew / 2 - 2 * sx, cy - eh / 2 - 2 * sy)
+        ..lineTo(88 * sx + dx + ew / 2 + 2 * sx, cy - eh / 2 - 2 * sy)
+        ..lineTo(88 * sx + dx + ew / 2 + 2 * sx, cy + 1 * sy)
+        ..close();
+      canvas.drawPath(lb, cutout);
+      canvas.drawPath(rb, cutout);
+      final tearY = (38 + ((elapsedMs ~/ 140) % 7)) * sy;
+      canvas.drawCircle(Offset(33 * sx + dx, tearY), 1.6 * sx, fg);
+      return;
+    }
 
     double gx = 0;
     double gy = 0;
@@ -1449,8 +1609,8 @@ class _RoboEyesPainter extends CustomPainter {
       }
     }
 
-    final happy = cycle >= 5000 && cycle < 6800;
-    final wink = cycle >= 7600 && cycle < 8500;
+    final happy = mood == 'HAPPY' || (mood.isEmpty && cycle >= 5000 && cycle < 6800);
+    final wink = mood.isEmpty && cycle >= 7600 && cycle < 8500;
     final shift = gx / 13.0;
     final breath = ((elapsedMs % 2800) < 1400)
         ? ((elapsedMs % 2800) / 1400.0) * 2.0 - 1.0
@@ -1472,9 +1632,6 @@ class _RoboEyesPainter extends CustomPainter {
     final lcx = (39.0 + gx) * sx;
     final rcx = (89.0 + gx) * sx;
     final cy = (32.0 + gy + breath) * sy;
-
-    final fg = Paint()..color = pixel;
-    final cutout = Paint()..color = bg;
 
     void drawEye(double cx, double w, double h) {
       final ew = w * sx;
@@ -1531,5 +1688,8 @@ class _RoboEyesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RoboEyesPainter old) =>
-      old.elapsedMs != elapsedMs || old.pixel != pixel || old.bg != bg;
+      old.elapsedMs != elapsedMs ||
+      old.pixel != pixel ||
+      old.bg != bg ||
+      old.mood != mood;
 }

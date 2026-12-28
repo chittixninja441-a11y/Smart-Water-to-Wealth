@@ -171,8 +171,14 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
       snap.alerts[static_cast<size_t>(AlertType::GAS_HIGH)].active ||
       snap.alerts[static_cast<size_t>(AlertType::TEMP_HIGH)].active;
 
+  const bool fbActive =
+      (fbUntilMs_ != 0u) && (static_cast<int32_t>(nowMonoMs - fbUntilMs_) < 0);
+  if (fbUntilMs_ != 0u && !fbActive) {
+    fbUntilMs_ = 0u;
+  }
+
   const bool fastAnim =
-      (displayState.mode == DisplayMode::EYES) || criticalOverride;
+      (displayState.mode == DisplayMode::EYES) || criticalOverride || fbActive;
   const uint32_t refreshMs =
       fastAnim ? (clockHz_ >= 400000u ? 55u : 110u) : OLED_REFRESH_MS;
   if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < refreshMs) {
@@ -455,11 +461,176 @@ void OledManager::drawRoundedEye(int cx, int cy, int w, int h, int r) {
   }
 }
 
-void OledManager::drawEyesPage(uint32_t nowMonoMs) {
+void OledManager::showFeedbackReaction(const char* name, uint8_t rating,
+                                       uint32_t nowMonoMs,
+                                       uint32_t durationMs) {
+  if (name && name[0] != '\0') {
+    snprintf(fbName_, sizeof(fbName_), "%s", name);
+  } else {
+    snprintf(fbName_, sizeof(fbName_), "Friend");
+  }
+  fbRating_ = (rating < 1) ? 1 : ((rating > 5) ? 5 : rating);
+  fbUntilMs_ = nowMonoMs + durationMs;
+  // Reset draw throttle so reaction pops up immediately.
+  lastDrawMs_ = nowMonoMs - 500u;
+}
+
+void OledManager::drawLaserAngryEyes(uint32_t nowMonoMs, int cy, int ew,
+                                     int eh, bool shootBeams) {
+  // Desk-Buddy / Emo style fierce angry eyes with pulsing laser charge & dual
+  // shooting laser beams down to the OLED bottom edge with impact sparks!
+  const uint32_t phase = nowMonoMs % 2800u;
+  const bool charging = (phase >= 900u && phase < 1450u);
+  const bool firing = shootBeams && (phase >= 1450u && phase < 2500u);
+
+  int shakeX = ((nowMonoMs / 55u) & 1u) ? 2 : -2;
+  int shakeY = ((nowMonoMs / 75u) & 1u) ? 1 : -1;
+  if (!firing) {
+    shakeX = ((nowMonoMs / 100u) & 1u) ? 1 : -1;
+    shakeY = 0;
+  }
+
+  const int lcx = 38 + shakeX;
+  const int rcx = 90 + shakeX;
+  const int eyCenter = cy + shakeY;
+  const int lx = lcx - ew / 2;
+  const int rx = rcx - ew / 2;
+  const int ey = eyCenter - eh / 2;
+
+  u8_->setDrawColor(1);
+  drawRoundedEye(lcx, eyCenter, ew, eh, 6);
+  drawRoundedEye(rcx, eyCenter, ew, eh, 6);
+
+  // Dark fierce glare pupils
+  const int pDx = firing ? 0 : ((phase < 450u) ? -3 : ((phase < 900u) ? 3 : 0));
+  const int pY = eyCenter + 2;
+  u8_->setDrawColor(0);
+  u8_->drawDisc(lcx + pDx, pY, 5);
+  u8_->drawDisc(rcx + pDx, pY, 5);
+
+  // Bright laser charge core pulsing inside both pupils
+  u8_->setDrawColor(1);
+  if (charging || firing) {
+    const int coreR = firing ? 3 : (1 + static_cast<int>((nowMonoMs / 110u) % 2u));
+    u8_->drawDisc(lcx + pDx, pY, coreR);
+    u8_->drawDisc(rcx + pDx, pY, coreR);
+  } else {
+    u8_->drawPixel(lcx + pDx - 1, pY - 1);
+    u8_->drawPixel(rcx + pDx - 1, pY - 1);
+  }
+
+  // Sharp inward-slanting angry eyebrow cutouts
+  u8_->setDrawColor(0);
+  u8_->drawTriangle(lx - 2, ey - 2, lx + ew + 2, ey - 2, lx + ew + 2,
+                    ey + (eh / 2) + 2);
+  u8_->drawTriangle(rx - 2, ey - 2, rx + ew + 2, ey - 2, rx - 2,
+                    ey + (eh / 2) + 2);
+  u8_->setDrawColor(1);
+
+  // Dual blazing laser beams shooting downward/diagonally + impact sparks!
+  if (firing) {
+    const int flicker = ((nowMonoMs / 50u) & 1u) ? 2 : -2;
+    const int ltX = lcx - 10 + flicker;
+    const int rtX = rcx + 10 - flicker;
+    for (int t = -1; t <= 1; ++t) {
+      u8_->drawLine(lcx + t, pY + 2, ltX + t, 63);
+      u8_->drawLine(rcx + t, pY + 2, rtX + t, 63);
+    }
+    // Flickering impact explosions along bottom edge
+    const int sparkR = ((nowMonoMs / 65u) & 1u) ? 4 : 6;
+    u8_->drawDisc(ltX, 62, sparkR);
+    u8_->drawDisc(rtX, 62, sparkR);
+    u8_->drawLine(ltX - 9, 60, ltX + 9, 60);
+    u8_->drawLine(rtX - 9, 60, rtX + 9, 60);
+  }
+}
+
+void OledManager::drawFeedbackPage(uint32_t nowMonoMs) {
+  // Top inverted bar
+  u8_->drawBox(0, 0, 128, 12);
+  u8_->setDrawColor(0);
+  u8_->setFont(u8g2_font_6x10_tf);
+  const char* hdr = "THANK YOU!";
+  u8_->drawStr((128 - u8_->getStrWidth(hdr)) / 2, 10, hdr);
+  u8_->setDrawColor(1);
+
+  // Star-mapped mood eyes in y=14..39
+  if (fbRating_ >= 4u) {
+    // Happy smiling ^ ^ eyes with joyful bounce
+    const int by = ((nowMonoMs / 240u) & 1u) ? 0 : -1;
+    drawRoundedEye(40, 27 + by, 28, 22, 7);
+    drawRoundedEye(88, 27 + by, 28, 22, 7);
+    u8_->setDrawColor(0);
+    u8_->drawDisc(40, 39 + by, 15);
+    u8_->drawDisc(88, 39 + by, 15);
+    u8_->setDrawColor(1);
+  } else if (fbRating_ == 3u) {
+    // Normal expressive blinking eyes with sparkle dot
+    const int gx = ((nowMonoMs / 700u) & 1u) ? -3 : 3;
+    const bool blink = ((nowMonoMs % 2400u) > 2200u);
+    const int h = blink ? 3 : 20;
+    drawRoundedEye(40 + gx, 27, 26, h, 6);
+    drawRoundedEye(88 + gx, 27, 26, h, 6);
+    if (!blink) {
+      u8_->setDrawColor(0);
+      u8_->drawDisc(40 + gx * 2, 28, 5);
+      u8_->drawDisc(88 + gx * 2, 28, 5);
+      u8_->setDrawColor(1);
+      u8_->drawPixel(39 + gx * 2, 27);
+      u8_->drawPixel(87 + gx * 2, 27);
+    }
+  } else if (fbRating_ == 2u) {
+    // Sad / upset eyes with falling tear droplet
+    drawMoodEyes(1u, nowMonoMs);
+  } else {
+    // 1 star: fierce angry glare with brief mini laser pulse
+    drawLaserAngryEyes(nowMonoMs, 26, 26, 18, false);
+  }
+
+  // Visitor name + thank-you text with star score
+  u8_->setFont(u8g2_font_6x10_tf);
+  char nameLine[24];
+  snprintf(nameLine, sizeof(nameLine), "%.20s",
+           fbName_[0] != '\0' ? fbName_ : "Friend");
+  int nw = u8_->getStrWidth(nameLine);
+  if (nw > 126) nw = 126;
+  u8_->drawStr((128 - nw) / 2, 50, nameLine);
+
+  u8_->setFont(u8g2_font_5x8_tf);
+  char subLine[32];
+  snprintf(subLine, sizeof(subLine), "Thanks for feedback! %u/5",
+           static_cast<unsigned>(fbRating_));
+  u8_->drawStr((128 - u8_->getStrWidth(subLine)) / 2, 62, subLine);
+}
+
+void OledManager::drawEyesPage(uint32_t nowMonoMs, const char* moodOverride) {
+  // Check explicit mood pin sent from Flutter OLED tab (LASER/ANGRY/HAPPY/SAD)
+  if (moodOverride && moodOverride[0] != '\0') {
+    if (strcmp(moodOverride, "LASER") == 0 ||
+        strcmp(moodOverride, "ANGRY") == 0) {
+      drawLaserAngryEyes(nowMonoMs, 28, 34, 28, true);
+      return;
+    }
+    if (strcmp(moodOverride, "SAD") == 0) {
+      drawMoodEyes(1u, nowMonoMs);
+      return;
+    }
+    if (strcmp(moodOverride, "HAPPY") == 0) {
+      const int by = ((nowMonoMs / 280u) & 1u) ? 0 : -2;
+      drawRoundedEye(39, 32 + by, 36, 34, 10);
+      drawRoundedEye(89, 32 + by, 36, 34, 10);
+      u8_->setDrawColor(0);
+      u8_->drawDisc(39, 49 + by, 21);
+      u8_->drawDisc(89, 49 + by, 21);
+      u8_->setDrawColor(1);
+      return;
+    }
+  }
+
   // Smooth Cozmo/RoboEyes-style procedural eyes:
   // - Exponentially eased gaze saccades + perspective near-eye scaling
   // - Explicit blink state machine (never drops a blink, supports double-blink)
-  // - Natural expression rotation: normal, happy ^ ^, curious, wink, surprised, sleepy
+  // - Natural expression rotation: normal, happy ^ ^, curious, wink, surprised, sleepy, LASER angry!
   if (!eyes_.initialized) {
     eyes_.initialized = true;
     eyes_.rng = (nowMonoMs ^ 0xA5A55A5Au) | 1u;
@@ -495,17 +666,17 @@ void OledManager::drawEyesPage(uint32_t nowMonoMs) {
     eyes_.nextLookMs = nowMonoMs + 950u + (r % 1300u);
   }
 
-  // Rotate cute moods smoothly every 4.5-7s
+  // Rotate cute moods smoothly every 4.5-7s (incl. Desk-Buddy LASER angry!)
   if (static_cast<int32_t>(nowMonoMs - eyes_.nextMoodMs) >= 0) {
     const uint32_t r = nextEyeRand();
-    const uint8_t pick = static_cast<uint8_t>(r % 10u);
-    if (pick < 4u) {
+    const uint8_t pick = static_cast<uint8_t>(r % 12u);
+    if (pick < 3u) {
       eyes_.expr = 0;  // normal
-    } else if (pick < 6u) {
+    } else if (pick < 5u) {
       eyes_.expr = 1;  // happy ^ ^
       eyes_.tgtX = 0.0f;
       eyes_.tgtY = -1.0f;
-    } else if (pick == 6u) {
+    } else if (pick == 5u || pick == 6u) {
       eyes_.expr = 2;  // curious (one eye bigger)
       eyes_.tgtX = (r & 0x100u) ? -12.0f : 12.0f;
       eyes_.tgtY = -2.0f;
@@ -517,16 +688,26 @@ void OledManager::drawEyesPage(uint32_t nowMonoMs) {
       eyes_.expr = 4;  // surprised wide eyes
       eyes_.tgtX = 0.0f;
       eyes_.tgtY = -3.0f;
-    } else {
+    } else if (pick == 9u) {
       eyes_.expr = 5;  // sleepy relaxed eyes
       eyes_.tgtX = 0.0f;
       eyes_.tgtY = 3.0f;
+    } else {
+      eyes_.expr = 6;  // ANGRY Desk-Buddy LASER SHOOT!
+      eyes_.tgtX = 0.0f;
+      eyes_.tgtY = -2.0f;
     }
     const uint32_t holdMs = (eyes_.expr == 3u) ? 1100u
                           : (eyes_.expr == 4u) ? 1500u
+                          : (eyes_.expr == 6u) ? 3100u
                           : (eyes_.expr == 1u) ? 2600u
                           : (3200u + (r % 2200u));
     eyes_.nextMoodMs = nowMonoMs + holdMs;
+  }
+
+  if (eyes_.expr == 6u) {
+    drawLaserAngryEyes(nowMonoMs, 28, 34, 28, true);
+    return;
   }
 
   // Target base eye size per expression
@@ -822,8 +1003,13 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
       snap.alerts[static_cast<size_t>(AlertType::GAS_HIGH)].active ||
       snap.alerts[static_cast<size_t>(AlertType::TEMP_HIGH)].active;
 
+  const bool fbActive =
+      (fbUntilMs_ != 0u) && (static_cast<int32_t>(nowMonoMs - fbUntilMs_) < 0);
+
   if (criticalOverride) {
     drawAlertOverride(snap, nowMonoMs);
+  } else if (fbActive) {
+    drawFeedbackPage(nowMonoMs);
   } else {
     switch (d.mode) {
       case DisplayMode::LOGO:
@@ -845,7 +1031,7 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
         drawTeamPage(d, autoPage);
         break;
       case DisplayMode::EYES:
-        drawEyesPage(nowMonoMs);
+        drawEyesPage(nowMonoMs, d.text);
         break;
       case DisplayMode::AUTO: {
         const uint8_t p = static_cast<uint8_t>(autoPage % 4u);

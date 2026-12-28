@@ -998,10 +998,13 @@ test('exhibition /feedback allows public create-only, viewer+ read, admin delete
   await assertFails(set(ref(anonDb, '/feedback/fb1766900000005-cd34ef'), validFb({ extra: 'nope' })));
   await assertFails(set(ref(anonDb, '/feedback/fb1766900000006-cd34ef'), validFb({ createdAt: 1700000000000 })));
 
-  // Authenticated viewer/operator/admin can read
+  // Authenticated viewer/operator/admin and default ESP32 device can read (device cannot write/delete)
+  const devDb = ctxDb(UID_DEV_A);
   await assertSucceeds(get(ref(viewerDb, '/feedback')));
   await assertSucceeds(get(ref(opDb, '/feedback')));
   await assertSucceeds(get(ref(adminDb, '/feedback')));
+  await assertSucceeds(get(ref(devDb, '/feedback')));
+  await assertFails(remove(ref(devDb, `/feedback/${fbId}`)));
 
   // Only admin can delete; operator/viewer cannot delete or wipe root
   await assertFails(remove(ref(viewerDb, `/feedback/${fbId}`)));

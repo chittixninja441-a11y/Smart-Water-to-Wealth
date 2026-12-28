@@ -838,6 +838,78 @@ bool CloudManager::pollAdminWifiSecret(const CloudCredentials& creds) {
   return true;
 }
 
+bool CloudManager::consumePendingFeedback(char* outName, size_t nameSize,
+                                          uint8_t& outRating) {
+  if (!pendingFbReady_.load(std::memory_order_acquire)) return false;
+  copyStr(outName, nameSize, pendingFbName_);
+  outRating = pendingFbRating_;
+  pendingFbReady_.store(false, std::memory_order_release);
+  return true;
+}
+
+bool CloudManager::pollLatestFeedback(const CloudCredentials& creds) {
+  if (pendingFbReady_.load(std::memory_order_acquire)) return false;
+  char url[340];
+  snprintf(url, sizeof(url),
+           "%s/feedback.json?orderBy=%%22%%24key%%22&limitToLast=1&auth=%s",
+           creds.databaseUrl, idToken_.c_str());
+  int code = -1;
+  String resp;
+  if (!httpRequest("GET", url, nullptr, nullptr, code, resp)) {
+    return false;
+  }
+  if (resp.length() == 0 || resp == "null") {
+    feedbackSeeded_ = true;
+    return false;
+  }
+
+  JsonDocument doc;
+  if (deserializeJson(doc, resp) != DeserializationError::Ok ||
+      !doc.is<JsonObject>()) {
+    return false;
+  }
+  JsonObject obj = doc.as<JsonObject>();
+  JsonObject::iterator it = obj.begin();
+  if (it == obj.end()) {
+    feedbackSeeded_ = true;
+    return false;
+  }
+  const char* key = it->key().c_str();
+  JsonObject entry = it->value().as<JsonObject>();
+  if (!key || key[0] == '\0' || entry.isNull()) return false;
+
+  if (!feedbackSeeded_) {
+    copyStr(lastFeedbackKey_, sizeof(lastFeedbackKey_), key);
+    feedbackSeeded_ = true;
+    return false;
+  }
+  if (strcmp(key, lastFeedbackKey_) == 0) {
+    return false;
+  }
+  copyStr(lastFeedbackKey_, sizeof(lastFeedbackKey_), key);
+
+  const char* rawName = entry["name"] | "Friend";
+  char clean[25];
+  size_t outLen = 0;
+  for (size_t i = 0; rawName[i] != '\0' && outLen < sizeof(clean) - 1; ++i) {
+    const unsigned char c = static_cast<unsigned char>(rawName[i]);
+    if (c >= 32 && c <= 126) clean[outLen++] = static_cast<char>(c);
+  }
+  clean[outLen] = '\0';
+  if (outLen == 0) copyStr(clean, sizeof(clean), "Friend");
+
+  int rating = entry["rating"] | 5;
+  if (rating < 1) rating = 1;
+  if (rating > 5) rating = 5;
+
+  copyStr(pendingFbName_, sizeof(pendingFbName_), clean);
+  pendingFbRating_ = static_cast<uint8_t>(rating);
+  pendingFbReady_.store(true, std::memory_order_release);
+  Serial.printf("[CLOUD] New feedback from '%s' (%d/5)\n", pendingFbName_,
+                rating);
+  return true;
+}
+
 bool CloudManager::pollCommands(const CloudCredentials& creds,
                                 uint8_t& outEnqueued) {
   outEnqueued = 0;
@@ -1534,7 +1606,16 @@ void CloudManager::taskLoop() {
       }
     }
 
-    // Priority 8: Prune at most ONE old ACK from RTDB ring when otherwise idle.
+    // Priority 8: Poll latest exhibition feedback every 8s when idle.
+    if (static_cast<uint32_t>(millis() - lastFeedbackPollMs_) >= 8000u) {
+      lastFeedbackPollMs_ = millis();
+      if (pollLatestFeedback(creds)) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        continue;
+      }
+    }
+
+    // Priority 9: Prune at most ONE old ACK from RTDB ring when otherwise idle.
     if (pruneOneAck(creds)) {
       vTaskDelay(pdMS_TO_TICKS(10));
       continue;

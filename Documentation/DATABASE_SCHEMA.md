@@ -222,7 +222,7 @@ Device-written non-moving health report published ~4 s after boot, on `RUN_DIAG`
 Separate top-level node outside `/devices` (zero ESP32 RAM/Flash impact; ~200 bytes/entry).
 Key format: `fb<epochMs>-<4..12 lowercase alphanum>` (regex `^fb[0-9]{10,14}-[a-z0-9]{4,12}$`).
 - **Write:** public **create-only** (`!data.exists() && newData.exists()`), or **admin delete-only** (`!newData.exists()`). No edits/overwrites.
-- **Read:** authenticated `viewer` / `operator` / `admin` only.
+- **Read:** authenticated `viewer` / `operator` / `admin`, plus the default ESP32 device account (`w2w-esp32-01`, read-only for live OLED thank-you reactions). Public still cannot read.
 ```json
 {
   "name": "Aarav Verma",

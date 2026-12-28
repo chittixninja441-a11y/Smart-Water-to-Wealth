@@ -24,6 +24,9 @@ class OledManager {
   OledDriver driver() const { return driver_; }
   // Single non-intrusive I2C ACK probe for Self-Run Diagnostics.
   bool probeNow();
+  // Triggers a temporary "THANK YOU!" OLED reaction with visitor name & star mood.
+  void showFeedbackReaction(const char* name, uint8_t rating,
+                            uint32_t nowMonoMs, uint32_t durationMs = 7500u);
 
  private:
   void recoverBus();
@@ -40,8 +43,11 @@ class OledManager {
   void drawDeveloperPage();
   void drawTeamPage(const DisplayState& d, uint8_t pageIdx);
   void drawCustomPage(const DisplayState& d);
-  void drawEyesPage(uint32_t nowMonoMs);
+  void drawEyesPage(uint32_t nowMonoMs, const char* moodOverride);
+  void drawLaserAngryEyes(uint32_t nowMonoMs, int cy, int ew, int eh,
+                          bool shootBeams);
   void drawMoodEyes(uint8_t mood, uint32_t nowMonoMs);  // 1 = sad/crash, 2 = angry/alert
+  void drawFeedbackPage(uint32_t nowMonoMs);
   void drawAlertOverride(const TelemetrySnapshot& snap, uint32_t nowMonoMs);
   void drawRoundedEye(int cx, int cy, int w, int h, int r);
   uint32_t nextEyeRand();
@@ -84,6 +90,10 @@ class OledManager {
   uint8_t autoPage_ = 0;
   uint8_t i2cFailCount_ = 0;
   EyesAnim eyes_{};
+  // Live exhibition feedback reaction popup (name + star-mapped mood eyes)
+  uint32_t fbUntilMs_ = 0;
+  char fbName_[28] = "";
+  uint8_t fbRating_ = 5;
 };
 
 }  // namespace w2w
