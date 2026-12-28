@@ -800,12 +800,11 @@ bool CloudManager::consumePendingWifi(char* outSsid, size_t ssidSize,
 
 bool CloudManager::pollAdminWifiSecret(const CloudCredentials& creds) {
   if (pendingWifiReady_.load(std::memory_order_acquire)) return false;
-  char url[320];
-  snprintf(url, sizeof(url), "%s/adminSecrets/%s/wifi.json?auth=%s",
-           creds.databaseUrl, creds.deviceId, idToken_.c_str());
+  String url = String(creds.databaseUrl) + "/adminSecrets/" + creds.deviceId +
+               "/wifi.json?auth=" + idToken_;
   int code = -1;
   String resp;
-  if (!httpRequest("GET", url, nullptr, nullptr, code, resp)) {
+  if (!httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp)) {
     return false;
   }
   if (resp.length() == 0 || resp == "null") {
@@ -827,7 +826,7 @@ bool CloudManager::pollAdminWifiSecret(const CloudCredentials& creds) {
   // Delete secret from Firebase immediately before handing to Core 1.
   int delCode = -1;
   String delResp;
-  httpRequest("DELETE", url, nullptr, nullptr, delCode, delResp, false);
+  httpRequest("DELETE", url.c_str(), nullptr, nullptr, delCode, delResp, false);
 
   copyStr(pendingWifiSsid_, sizeof(pendingWifiSsid_), ssid);
   copyStr(pendingWifiPass_, sizeof(pendingWifiPass_), pass);
@@ -849,13 +848,12 @@ bool CloudManager::consumePendingFeedback(char* outName, size_t nameSize,
 
 bool CloudManager::pollLatestFeedback(const CloudCredentials& creds) {
   if (pendingFbReady_.load(std::memory_order_acquire)) return false;
-  char url[340];
-  snprintf(url, sizeof(url),
-           "%s/feedback.json?orderBy=%%22%%24key%%22&limitToLast=1&auth=%s",
-           creds.databaseUrl, idToken_.c_str());
+  String url = String(creds.databaseUrl) +
+               "/feedback.json?orderBy=%22%24key%22&limitToLast=1&auth=" +
+               idToken_;
   int code = -1;
   String resp;
-  if (!httpRequest("GET", url, nullptr, nullptr, code, resp)) {
+  if (!httpRequest("GET", url.c_str(), nullptr, nullptr, code, resp)) {
     return false;
   }
   if (resp.length() == 0 || resp == "null") {
