@@ -962,3 +962,50 @@ test('RUN_DIAG command and device /diag node enforce roles and schema', async ()
     checks: { oled: { status: 'BAD', detail: 'nope' } },
   })));
 });
+
+test('exhibition /feedback allows public create-only, viewer+ read, admin delete', async () => {
+  const anonDb = testEnv.unauthenticatedContext().database();
+  const viewerDb = ctxDb(UID_VIEWER);
+  const opDb = ctxDb(UID_OP1);
+  const adminDb = ctxDb(UID_ADMIN);
+
+  const fbId = 'fb1766900000000-ab12cd';
+  const validFb = (overrides = {}) => ({
+    name: 'Aarav Verma',
+    role: 'JUDGE',
+    rating: 5,
+    message: 'Great working demo and safety system!',
+    createdAt: serverTimestamp(),
+    project: 'smart-waste-to-wealth',
+    ...overrides,
+  });
+
+  // Public visitor can submit a valid feedback entry (no login needed)
+  await assertSucceeds(set(ref(anonDb, `/feedback/${fbId}`), validFb()));
+
+  // Public visitor CANNOT read feedback list, overwrite existing, or delete
+  await assertFails(get(ref(anonDb, '/feedback')));
+  await assertFails(get(ref(anonDb, `/feedback/${fbId}`)));
+  await assertFails(set(ref(anonDb, `/feedback/${fbId}`), validFb({ message: 'tampered' })));
+  await assertFails(remove(ref(anonDb, `/feedback/${fbId}`)));
+
+  // Validation rejects bad ID, role, rating, oversized message, or extra fields
+  await assertFails(set(ref(anonDb, '/feedback/bad-id'), validFb()));
+  await assertFails(set(ref(anonDb, '/feedback/fb1766900000001-cd34ef'), validFb({ role: 'SPAM' })));
+  await assertFails(set(ref(anonDb, '/feedback/fb1766900000002-cd34ef'), validFb({ rating: 6 })));
+  await assertFails(set(ref(anonDb, '/feedback/fb1766900000003-cd34ef'), validFb({ rating: 3.5 })));
+  await assertFails(set(ref(anonDb, '/feedback/fb1766900000004-cd34ef'), validFb({ message: 'x'.repeat(401) })));
+  await assertFails(set(ref(anonDb, '/feedback/fb1766900000005-cd34ef'), validFb({ extra: 'nope' })));
+  await assertFails(set(ref(anonDb, '/feedback/fb1766900000006-cd34ef'), validFb({ createdAt: 1700000000000 })));
+
+  // Authenticated viewer/operator/admin can read
+  await assertSucceeds(get(ref(viewerDb, '/feedback')));
+  await assertSucceeds(get(ref(opDb, '/feedback')));
+  await assertSucceeds(get(ref(adminDb, '/feedback')));
+
+  // Only admin can delete; operator/viewer cannot delete or wipe root
+  await assertFails(remove(ref(viewerDb, `/feedback/${fbId}`)));
+  await assertFails(remove(ref(opDb, `/feedback/${fbId}`)));
+  await assertFails(remove(ref(adminDb, '/feedback')));
+  await assertSucceeds(remove(ref(adminDb, `/feedback/${fbId}`)));
+});

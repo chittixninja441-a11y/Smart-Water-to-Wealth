@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Exhibition Feedback — Smart Waste-to-Wealth | LCIT</title>
+  <style>
+    :root {
+      --bg: #06131a;
+      --card: #0c202a;
+      --border: #1b4351;
+      --text: #edf7f7;
+      --muted: #93b9c0;
+      --teal: #14b8a6;
+      --cyan: #38bdf8;
+      --gold: #f5b942;
+      --danger: #f87171;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 16px 14px 36px;
+    }
+    .wrap { width: 100%; max-width: 470px; }
+    .college-bar {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      background: rgba(12, 32, 42, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+    }
+    .college-logo {
+      width: 44px;
+      height: 44px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: #ffffff;
+      padding: 2px;
+      object-fit: contain;
+    }
+    .college-name {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.25;
+    }
+    .college-dept {
+      font-size: 11.5px;
+      color: var(--teal);
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .brand {
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+      border: 1px solid rgba(245,185,66,.4);
+      background: rgba(245,185,66,.1);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 24px;
+      line-height: 1.2;
+      color: #ffffff;
+    }
+    .sub { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+    .model-showcase {
+      margin: 12px auto 4px;
+      width: 210px;
+      max-width: 72%;
+      border-radius: 50%;
+      padding: 4px;
+      background: linear-gradient(135deg, rgba(20,184,166,.45), rgba(245,185,66,.35));
+      box-shadow: 0 10px 26px rgba(0,0,0,.45);
+    }
+    .model-showcase img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 50%;
+      background: #06131a;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 12px 30px rgba(0,0,0,.35);
+    }
+    label.field-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      margin: 14px 0 6px;
+      color: var(--text);
+    }
+    label.field-label:first-of-type { margin-top: 2px; }
+    input[type="text"], textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: #07171f;
+      color: var(--text);
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-size: 15px;
+      font-family: inherit;
+      outline: none;
+    }
+    input[type="text"]:focus, textarea:focus { border-color: var(--teal); }
+    textarea { resize: vertical; min-height: 92px; }
+    .counter {
+      text-align: right;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .roles {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .role-btn {
+      border: 1px solid var(--border);
+      background: #07171f;
+      color: var(--muted);
+      border-radius: 11px;
+      padding: 10px 8px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .role-btn.active {
+      border-color: var(--teal);
+      background: rgba(20,184,166,.18);
+      color: var(--text);
+    }
+    .stars {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 2px;
+    }
+    .star-btn {
+      border: 1px solid var(--border);
+      background: #07171f;
+      color: #46656d;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      font-size: 23px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .star-btn.active {
+      border-color: var(--gold);
+      background: rgba(245,185,66,.14);
+      color: var(--gold);
+    }
+    .rating-hint {
+      margin-left: 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+    .submit-btn {
+      width: 100%;
+      margin-top: 18px;
+      border: none;
+      border-radius: 13px;
+      background: var(--teal);
+      color: #031516;
+      font-size: 15.5px;
+      font-weight: 800;
+      padding: 13px;
+      cursor: pointer;
+    }
+    .submit-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .msg {
+      margin-top: 12px;
+      padding: 11px 12px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 600;
+      display: none;
+      line-height: 1.4;
+    }
+    .msg.err { display: block; background: rgba(248,113,113,.14); border: 1px solid rgba(248,113,113,.45); color: #fecaca; }
+    .msg.ok  { display: block; background: rgba(52,211,153,.14); border: 1px solid rgba(52,211,153,.45); color: #bbf7d0; }
+    .thanks { text-align: center; padding: 16px 6px; }
+    .thanks .check {
+      width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%;
+      background: rgba(52,211,153,.18); border: 2px solid var(--ok);
+      color: var(--ok); display: grid; place-items: center; font-size: 28px;
+    }
+    .ghost-btn {
+      margin-top: 14px; border: 1px solid var(--border); background: transparent;
+      color: var(--cyan); border-radius: 10px; padding: 9px 14px;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .footer {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="college-bar">
+      <img class="college-logo" src="/assets/lcit_logo.png" alt="LCIT College Logo" />
+      <div>
+        <div class="college-name">LCIT College of Commerce &amp; Science, Bilaspur (C.G.)</div>
+        <div class="college-dept">Department of Chemistry • M.Sc. Chemistry Sem 3</div>
+      </div>
+    </div>
+
+    <header class="brand">
+      <div class="badge">Science Exhibition Feedback</div>
+      <h1>Smart Waste-to-Wealth</h1>
+      <p class="sub">IoT Based Integrated Waste Management System</p>
+      <div class="model-showcase">
+        <img src="/assets/model_logo.png" alt="Smart Waste-to-Wealth 5-Stage Model &amp; Logo" />
+      </div>
+      <p class="sub">Scan, rate, and share your feedback — no login required.</p>
+    </header>
+
+    <section class="card" id="formCard">
+      <form id="fbForm" novalidate>
+        <label class="field-label" for="name">Your Name / आपका नाम</label>
+        <input id="name" type="text" maxlength="60" placeholder="e.g. Aarav Verma" autocomplete="name" required />
+
+        <label class="field-label">Role / आपकी पहचान</label>
+        <div class="roles" role="group" aria-label="Role">
+          <button type="button" class="role-btn" data-role="JUDGE">Judge</button>
+          <button type="button" class="role-btn" data-role="FACULTY">Faculty</button>
+          <button type="button" class="role-btn" data-role="STUDENT">Student</button>
+          <button type="button" class="role-btn active" data-role="VISITOR">Visitor</button>
+        </div>
+
+        <label class="field-label">Rating / रेटिंग</label>
+        <div class="stars" role="group" aria-label="Star rating">
+          <button type="button" class="star-btn active" data-star="1">★</button>
+          <button type="button" class="star-btn active" data-star="2">★</button>
+          <button type="button" class="star-btn active" data-star="3">★</button>
+          <button type="button" class="star-btn active" data-star="4">★</button>
+          <button type="button" class="star-btn active" data-star="5">★</button>
+          <span class="rating-hint" id="ratingHint">5 / 5</span>
+        </div>
+
+        <label class="field-label" for="message">Feedback / सुझाव</label>
+        <textarea id="message" maxlength="400" placeholder="What did you like or what can we improve?" required></textarea>
+        <div class="counter"><span id="charCount">0</span> / 400</div>
+
+        <button class="submit-btn" id="submitBtn" type="submit">Submit Feedback</button>
+        <div class="msg" id="statusMsg" role="alert"></div>
+      </form>
+    </section>
+
+    <section class="card thanks" id="thanksCard" style="display:none;">
+      <div class="check">✓</div>
+      <h2 style="margin:0 0 8px;font-size:20px;">Thank You! धन्यवाद!</h2>
+      <p class="sub" id="thanksText">Your feedback has been recorded live on our project console.</p>
+      <button type="button" class="ghost-btn" id="anotherBtn">Submit another response</button>
+    </section>
+
+    <div class="footer">Developed by Code with Akki • LCIT Bilaspur (C.G.)</div>
+  </main>
+
+  <script>
+    (function () {
+      const COOLDOWN_MS = 30000;
+      const STORAGE_KEY = 'w2w_fb_last_ts';
+      const RATING_LABELS = { 1: '1 / 5', 2: '2 / 5', 3: '3 / 5', 4: '4 / 5', 5: '5 / 5' };
+      // Auto-discovers databaseURL from Firebase Hosting /__/firebase/init.json.
+      // Optional manual fallback: ?db=https://<project>.firebaseio.com or window.W2W_DB_URL.
+      let resolvedDbUrl = (new URLSearchParams(location.search).get('db') || window.W2W_DB_URL || '').trim();
+      let selectedRole = 'VISITOR';
+      let selectedRating = 5;
+
+      const nameEl = document.getElementById('name');
+      const msgEl = document.getElementById('message');
+      const countEl = document.getElementById('charCount');
+      const btnEl = document.getElementById('submitBtn');
+      const statusEl = document.getElementById('statusMsg');
+      const formCard = document.getElementById('formCard');
+      const thanksCard = document.getElementById('thanksCard');
+      const ratingHint = document.getElementById('ratingHint');
+
+      function showErr(text) {
+        statusEl.className = 'msg err';
+        statusEl.textContent = text;
+      }
+      function clearStatus() {
+        statusEl.className = 'msg';
+        statusEl.textContent = '';
+      }
+
+      document.querySelectorAll('.role-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedRole = btn.dataset.role;
+          document.querySelectorAll('.role-btn').forEach(b => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      function paintStars() {
+        document.querySelectorAll('.star-btn').forEach(b => {
+          b.classList.toggle('active', Number(b.dataset.star) <= selectedRating);
+        });
+        ratingHint.textContent = RATING_LABELS[selectedRating] || '';
+      }
+      document.querySelectorAll('.star-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedRating = Number(btn.dataset.star);
+          paintStars();
+        });
+      });
+
+      msgEl.addEventListener('input', () => {
+        countEl.textContent = String(msgEl.value.length);
+      });
+
+      async function getDbUrl() {
+        if (resolvedDbUrl) return resolvedDbUrl.replace(/\/+$/, '');
+        try {
+          const r = await fetch('/__/firebase/init.json', { cache: 'no-store' });
+          if (r.ok) {
+            const cfg = await r.json();
+            if (cfg && cfg.databaseURL) {
+              resolvedDbUrl = String(cfg.databaseURL).replace(/\/+$/, '');
+              return resolvedDbUrl;
+            }
+          }
+        } catch (_) {}
+        return '';
+      }
+
+      function makeEntryId() {
+        const ts = Date.now();
+        const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+        let suffix = '';
+        for (let i = 0; i < 6; i++) {
+          suffix += chars[Math.floor(Math.random() * chars.length)];
+        }
+        return 'fb' + ts + '-' + suffix;
+      }
+
+      document.getElementById('fbForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        clearStatus();
+
+        const lastTs = Number(localStorage.getItem(STORAGE_KEY) || 0);
+        const waitMs = COOLDOWN_MS - (Date.now() - lastTs);
+        if (waitMs > 0) {
+          showErr('Please wait ' + Math.ceil(waitMs / 1000) + 's before submitting again.');
+          return;
+        }
+
+        const name = nameEl.value.trim();
+        const message = msgEl.value.trim();
+        if (name.length < 2 || name.length > 60) {
+          showErr('Please enter your name (2–60 characters).');
+          nameEl.focus();
+          return;
+        }
+        if (message.length < 1 || message.length > 400) {
+          showErr('Please write a short feedback message (1–400 characters).');
+          msgEl.focus();
+          return;
+        }
+
+        btnEl.disabled = true;
+        btnEl.textContent = 'Submitting...';
+        try {
+          const dbUrl = await getDbUrl();
+          if (!dbUrl) {
+            throw new Error('Database URL not configured. Open this page from Firebase Hosting.');
+          }
+          const entryId = makeEntryId();
+          const res = await fetch(dbUrl + '/feedback/' + entryId + '.json', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: name,
+              role: selectedRole,
+              rating: selectedRating,
+              message: message,
+              createdAt: { '.sv': 'timestamp' },
+              project: 'smart-waste-to-wealth',
+            }),
+          });
+          if (!res.ok) {
+            throw new Error('Could not save feedback (HTTP ' + res.status + ').');
+          }
+          localStorage.setItem(STORAGE_KEY, String(Date.now()));
+          formCard.style.display = 'none';
+          thanksCard.style.display = 'block';
+        } catch (err) {
+          showErr((err && err.message) ? err.message : 'Network error. Please try again.');
+        } finally {
+          btnEl.disabled = false;
+          btnEl.textContent = 'Submit Feedback';
+        }
+      });
+
+      document.getElementById('anotherBtn').addEventListener('click', () => {
+        nameEl.value = '';
+        msgEl.value = '';
+        countEl.textContent = '0';
+        selectedRating = 5;
+        paintStars();
+        clearStatus();
+        thanksCard.style.display = 'none';
+        formCard.style.display = 'block';
+      });
+    })();
+  </script>
+</body>
+</html>

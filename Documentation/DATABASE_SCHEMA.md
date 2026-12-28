@@ -15,6 +15,7 @@ Firebase Realtime Database (RTDB) security rules. Change it first, then change c
 ```text
 /roles/{uid}                      "admin" | "operator" | "viewer"        (written by admins only)
 /deviceAccounts/{deviceId}        "<uid of the ESP32 device account>"    (written by admins only)
+/feedback/{entryId}               public create-only exhibition feedback (read: viewer+, delete: admin)
 /devices/{deviceId}/
     meta/                         device-written identity
     telemetry/latest              device-written, overwritten every interval
@@ -215,6 +216,23 @@ Device-written non-moving health report published ~4 s after boot, on `RUN_DIAG`
   }
 }
 ```
+
+### 2.14 `feedback/{entryId}` (Exhibition QR Feedback)
+Separate top-level node outside `/devices` (zero ESP32 RAM/Flash impact; ~200 bytes/entry).
+Key format: `fb<epochMs>-<4..12 lowercase alphanum>` (regex `^fb[0-9]{10,14}-[a-z0-9]{4,12}$`).
+- **Write:** public **create-only** (`!data.exists() && newData.exists()`), or **admin delete-only** (`!newData.exists()`). No edits/overwrites.
+- **Read:** authenticated `viewer` / `operator` / `admin` only.
+```json
+{
+  "name": "Aarav Verma",
+  "role": "JUDGE|FACULTY|STUDENT|VISITOR",
+  "rating": 5,
+  "message": "Clear demo and strong safety interlocks.",
+  "createdAt": { ".sv": "timestamp" },
+  "project": "smart-waste-to-wealth"
+}
+```
+Validation: `name` 2..60 chars, `role` enum, `rating` integer 1..5, `message` 1..400 chars, `createdAt === now`, optional `project` ≤ 40 chars.
 
 ---
 

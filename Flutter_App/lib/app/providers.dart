@@ -14,6 +14,7 @@ import '../data/local/local_lan_client.dart';
 import '../data/local/udp_discovery_service.dart';
 import '../data/repositories/cloud_device_repository.dart';
 import '../data/repositories/device_repository.dart';
+import '../data/repositories/feedback_repository.dart';
 import '../data/repositories/hybrid_device_repository.dart';
 import '../data/repositories/local_device_repository.dart';
 import '../data/services/update_service.dart';
@@ -23,6 +24,7 @@ import '../domain/models/auth_session.dart';
 import '../domain/models/command_ack.dart';
 import '../domain/models/connection_status.dart';
 import '../domain/models/device_snapshot.dart';
+import '../domain/models/feedback_entry.dart';
 import '../domain/models/paired_device.dart';
 
 // ---------------------------------------------------------------------------
@@ -604,3 +606,43 @@ final updateCheckProvider =
     NotifierProvider<UpdateCheckNotifier, UpdateCheckState>(
       UpdateCheckNotifier.new,
     );
+
+// ---------------------------------------------------------------------------
+// Exhibition QR Feedback (Firebase RTDB /feedback)
+// ---------------------------------------------------------------------------
+
+final feedbackRepositoryProvider = Provider<FeedbackRepository?>((ref) {
+  final (apiKey, dbUrl, deviceId) = ref.watch(
+    appPreferencesProvider.select(
+      (p) => (
+        p.firebaseConfig.apiKey,
+        p.firebaseConfig.databaseUrl,
+        p.firebaseConfig.deviceId,
+      ),
+    ),
+  );
+  final sessionUid = ref.watch(
+    authControllerProvider.select((a) => a.session?.uid),
+  );
+  final cfg = FirebaseConfig(
+    apiKey: apiKey,
+    databaseUrl: dbUrl,
+    deviceId: deviceId,
+  );
+  if (!cfg.isConfigured || sessionUid == null) return null;
+  return FeedbackRepository(
+    config: cfg,
+    authClient: ref.watch(firebaseAuthClientProvider),
+    rtdbClient: ref.watch(rtdbClientProvider),
+  );
+});
+
+final feedbackListProvider = FutureProvider<List<FeedbackEntry>>((ref) async {
+  final repo = ref.watch(feedbackRepositoryProvider);
+  if (repo == null) return const [];
+  final res = await repo.fetchAll();
+  return switch (res) {
+    Ok(:final value) => value,
+    Err(:final failure) => throw Exception(failure.message),
+  };
+});

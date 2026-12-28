@@ -7,8 +7,8 @@ class AppConfig {
   // Branding & exhibition metadata
   static const String appName = 'Smart Waste-to-Wealth';
   static const String appTagline = 'IoT Waste Valorization Console';
-  static const String appVersionFallback = '1.1.0';
-  static const String appBuildFallback = '2';
+  static const String appVersionFallback = '1.2.0';
+  static const String appBuildFallback = '3';
   static const String developerName = 'Code with Akki';
   static const String collegeName =
       'LCIT College of Commerce & Science, Bilaspur (C.G.)';
@@ -75,6 +75,10 @@ class AppConfig {
   static const String defaultDeviceId = String.fromEnvironment(
     'W2W_DEVICE_ID',
     defaultValue: 'w2w-esp32-01',
+  );
+  static const String defaultFeedbackUrl = String.fromEnvironment(
+    'W2W_FEEDBACK_URL',
+    defaultValue: 'https://smart-waste-to-wealth.web.app/feedback/',
   );
   // Keep raw Firebase configuration fields hidden in public/exhibition builds.
   // Pass --dart-define=SHOW_FIREBASE_CONFIG=true for local admin setup builds.

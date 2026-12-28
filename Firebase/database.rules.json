@@ -36,6 +36,35 @@
         }
       }
     },
+    "feedback": {
+      ".read": "(auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator' || root.child('roles').child(auth.uid).val() === 'viewer'))",
+      ".write": false,
+      "$entryId": {
+        ".write": "(!data.exists() && newData.exists() && $entryId.matches(/^fb[0-9]{10,14}-[a-z0-9]{4,12}$/)) || ((auth != null && root.child('roles').child(auth.uid).val() === 'admin') && !newData.exists())",
+        ".validate": "newData.hasChildren(['name', 'role', 'rating', 'message', 'createdAt'])",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 60"
+        },
+        "role": {
+          ".validate": "newData.isString() && newData.val().matches(/^(JUDGE|FACULTY|STUDENT|VISITOR)$/)"
+        },
+        "rating": {
+          ".validate": "newData.isNumber() && (newData.val() === 1 || newData.val() === 2 || newData.val() === 3 || newData.val() === 4 || newData.val() === 5)"
+        },
+        "message": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 400"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && newData.val() === now"
+        },
+        "project": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "$other": {
+          ".validate": "false"
+        }
+      }
+    },
     "devices": {
       ".read": "(auth != null && (root.child('roles').child(auth.uid).val() === 'admin' || root.child('roles').child(auth.uid).val() === 'operator' || root.child('roles').child(auth.uid).val() === 'viewer'))",
       "$deviceId": {

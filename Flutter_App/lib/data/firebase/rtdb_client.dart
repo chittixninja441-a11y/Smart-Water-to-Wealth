@@ -163,6 +163,45 @@ class RtdbClient {
     }
   }
 
+  Future<Result<void>> deleteJson({
+    required FirebaseConfig config,
+    required String path,
+    required String idToken,
+  }) async {
+    final uri = buildUri(config, path, idToken: idToken);
+    try {
+      final res = await _client.delete(uri).timeout(_timeout);
+      onBytesReceived?.call(res.bodyBytes.length);
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return const Ok(null);
+      }
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        return Err(
+          AppFailure(
+            code: 'AUTH_ERROR',
+            message:
+                'Delete denied by Firebase security rules (${res.statusCode}).',
+            statusCode: res.statusCode,
+          ),
+        );
+      }
+      return Err(
+        AppFailure(
+          code: 'HTTP_${res.statusCode}',
+          message: 'Database delete failed (${res.statusCode}).',
+          statusCode: res.statusCode,
+        ),
+      );
+    } catch (_) {
+      return const Err(
+        AppFailure(
+          code: 'NETWORK_ERROR',
+          message: 'Network error during delete.',
+        ),
+      );
+    }
+  }
+
   /// Opens an auto-reconnecting SSE subscription on [path].
   /// Caller cancels by calling the returned [SseSubscription.cancel].
   SseSubscription subscribe({

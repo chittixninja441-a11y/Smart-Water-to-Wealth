@@ -14,6 +14,7 @@ import '../features/alerts/alerts_screen.dart';
 import '../features/controls/controls_screen.dart';
 import '../features/dashboard/dashboard_screen.dart';
 import '../features/emergency/emergency_screen.dart';
+import '../features/feedback/feedback_screen.dart';
 import '../features/login/login_screen.dart';
 import '../features/monitoring/live_monitoring_screen.dart';
 import '../features/oled/oled_screen.dart';
@@ -81,6 +82,11 @@ const List<_NavDestination> _destinations = [
     label: 'USB Serial',
     icon: Icons.usb_outlined,
     selectedIcon: Icons.usb_rounded,
+  ),
+  _NavDestination(
+    label: 'Feedback',
+    icon: Icons.qr_code_2_outlined,
+    selectedIcon: Icons.qr_code_2_rounded,
   ),
 ];
 
@@ -188,6 +194,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               for (final idx in [
                 4,
                 5,
+                9,
                 if (!kIsWeb &&
                     Platform.isWindows &&
                     WindowsSerialService.isSupported)
@@ -248,6 +255,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       6 => const SettingsScreen(),
       7 => const AboutScreen(),
       8 => const SerialMonitorScreen(),
+      9 => const FeedbackScreen(),
       _ => const DashboardScreen(),
     };
 
@@ -505,6 +513,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                                     3,
                                     4,
                                     5,
+                                    9,
                                     if (!kIsWeb &&
                                         Platform.isWindows &&
                                         WindowsSerialService.isSupported)

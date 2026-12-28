@@ -23,6 +23,7 @@ const isDevice = "(auth != null && root.child('deviceAccounts').child($deviceId)
 
 const DEVICE_ID_RE = '/^[a-z0-9-]{3,32}$/';
 const COMMAND_ID_RE = '/^c[0-9]{10,14}-[0-9a-f]{8}$/';
+const FEEDBACK_ID_RE = '/^fb[0-9]{10,14}-[a-z0-9]{4,12}$/';
 const ACK_ID_RE = '/^[A-Za-z0-9_-]{1,64}$/'; // cloud ids + local ids mirrored by the device
 const ACTIONS = ['STAGE_SET', 'SET_SPEED', 'ALL_ON', 'ALL_OFF', 'EMERGENCY_STOP', 'EMERGENCY_RESET',
   'SET_SETTINGS', 'SET_DISPLAY', 'SILENCE_BUZZER', 'TEST_BUZZER', 'RUN_DIAG', 'PING'];
@@ -121,6 +122,23 @@ const rules = {
         '.read': 'auth != null && auth.uid === $uid',
         '.write': 'auth != null && auth.uid === $uid',
         profile: obj({ displayName: str(64), $other: deny }),
+        $other: deny,
+      },
+    },
+
+    // /feedback/{entryId} — exhibition QR feedback (public create-only, viewer+ read, admin delete)
+    feedback: {
+      '.read': isViewer,
+      '.write': false,
+      $entryId: {
+        '.write': `(!data.exists() && newData.exists() && $entryId.matches(${FEEDBACK_ID_RE})) || (${isAdmin} && !newData.exists())`,
+        '.validate': "newData.hasChildren(['name', 'role', 'rating', 'message', 'createdAt'])",
+        name: v('newData.isString() && newData.val().length >= 2 && newData.val().length <= 60'),
+        role: oneOf(['JUDGE', 'FACULTY', 'STUDENT', 'VISITOR']),
+        rating: v('newData.isNumber() && (newData.val() === 1 || newData.val() === 2 || newData.val() === 3 || newData.val() === 4 || newData.val() === 5)'),
+        message: v('newData.isString() && newData.val().length >= 1 && newData.val().length <= 400'),
+        createdAt: v('newData.isNumber() && newData.val() === now'),
+        project: str(40),
         $other: deny,
       },
     },
