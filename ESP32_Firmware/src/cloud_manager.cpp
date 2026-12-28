@@ -40,6 +40,13 @@ void extractHost(const char* url, char* out, size_t outSize) {
   out[i] = '\0';
 }
 
+// Helper to format floats into stack char buffers (avoids String heap churn).
+void setFixedFloat(JsonObject obj, const char* key, float val, int decimals) {
+  char buf[20];
+  snprintf(buf, sizeof(buf), "%.*f", decimals, static_cast<double>(val));
+  obj[key] = serialized(buf);
+}
+
 void writeTelemetryJson(const TelemetrySnapshot& s, uint32_t publishSeq,
                         JsonObject obj) {
   obj["seq"] = publishSeq;
@@ -48,23 +55,23 @@ void writeTelemetryJson(const TelemetrySnapshot& s, uint32_t publishSeq,
 
   JsonObject gas = obj["gas"].to<JsonObject>();
   gas["raw"] = s.gas.raw;
-  gas["voltage"] = serialized(String(s.gas.voltage, 2));
-  gas["sensorVoltage"] = serialized(String(s.gas.sensorVoltage, 2));
-  gas["pct"] = serialized(String(s.gas.pct, 1));
+  setFixedFloat(gas, "voltage", s.gas.voltage, 2);
+  setFixedFloat(gas, "sensorVoltage", s.gas.sensorVoltage, 2);
+  setFixedFloat(gas, "pct", s.gas.pct, 1);
   gas["state"] = toString(s.gas.state);
   gas["threshold"] = s.gas.threshold;
   gas["warmupLeftS"] = s.gas.warmupLeftS;
 
   JsonObject dht = obj["dht"].to<JsonObject>();
-  dht["tempC"] = serialized(String(s.dht.tempC, 1));
-  dht["humidity"] = serialized(String(s.dht.humidity, 1));
+  setFixedFloat(dht, "tempC", s.dht.tempC, 1);
+  setFixedFloat(dht, "humidity", s.dht.humidity, 1);
   dht["ok"] = s.dht.ok;
   dht["state"] = toString(s.dht.state);
-  dht["tempThresholdC"] = serialized(String(s.dht.tempThresholdC, 1));
+  setFixedFloat(dht, "tempThresholdC", s.dht.tempThresholdC, 1);
   dht["ageMs"] = s.dht.ageMs;
 
   JsonObject turb = obj["turbidity"].to<JsonObject>();
-  turb["ntu"] = serialized(String(s.turbidity.ntu, 1));
+  setFixedFloat(turb, "ntu", s.turbidity.ntu, 1);
   turb["simulated"] = s.turbidity.simulated;
   turb["source"] = s.turbidity.source;
 
@@ -114,8 +121,8 @@ void writeSettingsJson(const SystemSettings& s, JsonObject obj) {
   obj["gasThresholdRaw"] = s.gasThresholdRaw;
   obj["gasHysteresisRaw"] = s.gasHysteresisRaw;
   obj["gasWarmupS"] = s.gasWarmupS;
-  obj["tempThresholdC"] = serialized(String(s.tempThresholdC, 1));
-  obj["tempHysteresisC"] = serialized(String(s.tempHysteresisC, 1));
+  setFixedFloat(obj, "tempThresholdC", s.tempThresholdC, 1);
+  setFixedFloat(obj, "tempHysteresisC", s.tempHysteresisC, 1);
   obj["telemetryIntervalMs"] = s.telemetryIntervalMs;
   obj["commandPollMs"] = s.commandPollMs;
   obj["failsafeTimeoutS"] = s.failsafeTimeoutS;
@@ -145,6 +152,31 @@ void writeDisplayJson(const DisplayState& d, JsonObject obj) {
   obj["revision"] = d.revision;
 }
 
+void writeDiagJson(const DiagReport& d, JsonObject obj) {
+  obj["seq"] = d.seq;
+  obj["ts"] = d.ts;
+  obj["uptimeMs"] = d.uptimeMs;
+  obj["overall"] = toString(d.overall);
+  obj["source"] = toString(d.source);
+  obj["freeHeap"] = d.freeHeap;
+  obj["resetReason"] = d.resetReason;
+  obj["abnormalResets"] = d.abnormalResets;
+  obj["buzzerChirped"] = d.buzzerChirped;
+  JsonObject chk = obj["checks"].to<JsonObject>();
+  auto putCheck = [&](const char* key, const DiagCheckItem& item) {
+    JsonObject c = chk[key].to<JsonObject>();
+    c["status"] = toString(item.status);
+    c["detail"] = item.detail;
+  };
+  putCheck("oled", d.oled);
+  putCheck("dht11", d.dht11);
+  putCheck("mq2", d.mq2);
+  putCheck("nvs", d.nvs);
+  putCheck("network", d.network);
+  putCheck("memory", d.memory);
+  putCheck("buzzer", d.buzzer);
+}
+
 void writeEmergencyJson(const EmergencyState& e, JsonObject obj) {
   obj["latched"] = e.latched;
   obj["cause"] = toString(e.cause);
@@ -160,7 +192,7 @@ void writeAlertJson(const AlertRecord& a, JsonObject obj) {
   obj["active"] = a.active;
   obj["level"] = toString(a.level);
   obj["message"] = a.message;
-  obj["value"] = serialized(String(a.value, 1));
+  setFixedFloat(obj, "value", a.value, 1);
   obj["since"] = a.since;
   obj["clearedAt"] = a.clearedAt;
 }
@@ -1005,10 +1037,11 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
   int code = -1;
   String resp;
 
-  auto restoreRemaining = [&](bool keepSettings, bool keepDisplay,
+  auto restoreRemaining = [&](bool keepSettings, bool keepDisplay, bool keepDiag,
                               size_t skipAlertIdx) {
     if (keepSettings && df.settings) shared_->requeueSettingsDirty();
     if (keepDisplay && df.display) shared_->requeueDisplayDirty();
+    if (keepDiag && df.diag) shared_->requeueDiagDirty();
     for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
       if (i != skipAlertIdx && df.alerts[i]) {
         shared_->requeueAlertDirty(static_cast<AlertType>(i));
@@ -1031,7 +1064,7 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
   };
 
   if (df.settings) {
-    restoreRemaining(false, true, static_cast<size_t>(AlertType::COUNT));
+    restoreRemaining(false, true, true, static_cast<size_t>(AlertType::COUNT));
     JsonDocument doc;
     writeSettingsJson(snap.settings, doc.to<JsonObject>());
     if (!sendBg("/settings.json", doc)) {
@@ -1042,7 +1075,7 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
   }
 
   if (df.display) {
-    restoreRemaining(false, false, static_cast<size_t>(AlertType::COUNT));
+    restoreRemaining(false, false, true, static_cast<size_t>(AlertType::COUNT));
     JsonDocument doc;
     writeDisplayJson(snap.display, doc.to<JsonObject>());
     if (!sendBg("/display.json", doc)) {
@@ -1052,9 +1085,20 @@ bool CloudManager::pushOneBackgroundDirtyNode(const CloudCredentials& creds,
     return true;
   }
 
+  if (df.diag && snap.diag.seq > 0) {
+    restoreRemaining(false, false, false, static_cast<size_t>(AlertType::COUNT));
+    JsonDocument doc;
+    writeDiagJson(snap.diag, doc.to<JsonObject>());
+    if (!sendBg("/diag.json", doc)) {
+      shared_->requeueDiagDirty();
+      return false;
+    }
+    return true;
+  }
+
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
     if (!df.alerts[i]) continue;
-    restoreRemaining(false, false, i);
+    restoreRemaining(false, false, false, i);
     JsonDocument doc;
     writeAlertJson(snap.alerts[i], doc.to<JsonObject>());
     char path[64];

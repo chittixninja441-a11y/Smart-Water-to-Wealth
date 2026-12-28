@@ -31,6 +31,7 @@ class SafetyManager {
   size_t copyAlertHistoryTo(AlertRecord* dst, size_t maxCount) const;
 
   const char* resetReasonStr() const { return resetReasonStr_; }
+  uint32_t abnormalResetCount() const;
 
  private:
   static constexpr size_t kLocalAlertHistoryCap = 20;

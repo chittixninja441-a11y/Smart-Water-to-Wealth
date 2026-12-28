@@ -119,6 +119,27 @@ bool OledManager::applyDriver(OledDriver driver) {
   return initController(driver);
 }
 
+bool OledManager::probeNow() {
+  if (address_ != 0) {
+    if (probeAddress(address_, clockHz_)) {
+      i2cFailCount_ = 0;
+      return true;
+    }
+    return false;
+  }
+  if (probeAddress(0x3C, 100000u)) {
+    address_ = 0x3C;
+    clockHz_ = 100000u;
+    return true;
+  }
+  if (probeAddress(0x3D, 100000u)) {
+    address_ = 0x3D;
+    clockHz_ = 100000u;
+    return true;
+  }
+  return false;
+}
+
 bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
                          DisplayState& displayState) {
   bool expired = false;

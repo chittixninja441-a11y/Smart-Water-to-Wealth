@@ -15,6 +15,8 @@ class BuzzerManager {
  public:
   void begin();
   void playStartup(uint32_t nowMonoMs);
+  // Safe single non-blocking chirp (clamped to <= 100ms); ignored if a real alarm is active.
+  bool chirpOnce(uint32_t durationMs, uint32_t nowMonoMs);
   void setPattern(BuzzerPattern pattern, uint32_t nowMonoMs);
   void silence(uint32_t durationS, uint32_t nowMonoMs);
   void clearSilence();
@@ -43,6 +45,7 @@ class BuzzerManager {
   bool outputOn_ = false;
   bool startupActive_ = false;
   uint32_t startupStartMs_ = 0;
+  uint32_t startupDurMs_ = 60u;
   bool silenced_ = false;
   uint32_t silenceUntilMs_ = 0;
 };

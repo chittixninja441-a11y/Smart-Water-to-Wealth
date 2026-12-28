@@ -62,6 +62,7 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             subtitle: simMode
                 ? 'DEMO / SIMULATION — not real ADC'
                 : 'raw ADC — not ppm',
+            icon: Icons.air_rounded,
             unit: 'ADC',
             decimals: 0,
             currentValue: simMode
@@ -86,6 +87,7 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             subtitle: simMode
                 ? 'DEMO / SIMULATION — not real DHT11'
                 : 'DHT11 ambient / oven simulation',
+            icon: Icons.thermostat_rounded,
             unit: '°C',
             decimals: 1,
             currentValue: simMode
@@ -108,6 +110,7 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             subtitle: simMode
                 ? 'DEMO / SIMULATION — not real DHT11'
                 : 'DHT11 relative humidity',
+            icon: Icons.water_drop_rounded,
             unit: '%',
             decimals: 0,
             currentValue: simMode
@@ -131,6 +134,7 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
             subtitle: simMode
                 ? 'DEMO / SIMULATION — estimated clarity'
                 : 'Estimated water clarity',
+            icon: Icons.opacity_rounded,
             unit: 'NTU',
             decimals: 1,
             currentValue: simMode
@@ -273,6 +277,7 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
 class _MetricChartCard extends StatelessWidget {
   final String title;
   final String subtitle;
+  final IconData icon;
   final String unit;
   final int decimals;
   final double? currentValue;
@@ -289,6 +294,7 @@ class _MetricChartCard extends StatelessWidget {
   const _MetricChartCard({
     required this.title,
     required this.subtitle,
+    required this.icon,
     required this.unit,
     required this.decimals,
     required this.currentValue,
@@ -330,6 +336,7 @@ class _MetricChartCard extends StatelessWidget {
 
     return SectionCard(
       padding: const EdgeInsets.all(14),
+      borderColor: isLive && !isFault ? color.withValues(alpha: 0.34) : null,
       child: SizedBox(
         height: height,
         child: Column(
@@ -337,6 +344,25 @@ class _MetricChartCard extends StatelessWidget {
           children: [
             Row(
               children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: (isFault ? AppColors.emergency : color)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: (isFault ? AppColors.emergency : color)
+                          .withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 16,
+                    color: isFault ? AppColors.emergency : color,
+                  ),
+                ),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -374,15 +400,30 @@ class _MetricChartCard extends StatelessWidget {
                           color: AppColors.warning,
                           compact: true,
                         ),
-                      Text(
-                        displayVal,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 15,
-                          color: isFault ? AppColors.emergency : color,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isFault ? AppColors.emergency : color)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: (isFault ? AppColors.emergency : color)
+                                .withValues(alpha: 0.32),
+                          ),
+                        ),
+                        child: Text(
+                          displayVal,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13.5,
+                            color: isFault ? AppColors.emergency : color,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ],

@@ -80,6 +80,7 @@ class ProtocolActions {
   static const String setDisplay = 'SET_DISPLAY';
   static const String silenceBuzzer = 'SILENCE_BUZZER';
   static const String testBuzzer = 'TEST_BUZZER';
+  static const String runDiag = 'RUN_DIAG';
   static const String ping = 'PING';
 }
 

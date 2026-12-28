@@ -33,6 +33,9 @@ class ConfigManager {
   bool setCloud(const char* apiKey, const char* dbUrl, const char* email,
                 const char* password, const char* deviceId);
   bool hasCloudConfig() const;
+  bool hasWifiConfig() const;
+  bool nvsOk() const;
+  bool isDefaultPin() const;
 
   void deviceId(char* out, size_t outSize) const;
   void softApPassword(char* out, size_t outSize) const;
@@ -88,6 +91,7 @@ class ConfigManager {
   bool countersDirty_ = false;
   uint32_t counterDirtyUpdates_ = 0;
   uint32_t counterFirstDirtyMs_ = 0;
+  bool nvsOk_ = false;
 };
 
 }  // namespace w2w

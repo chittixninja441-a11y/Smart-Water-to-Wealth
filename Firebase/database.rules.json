@@ -631,6 +631,130 @@
           },
           ".write": "(auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid)"
         },
+        "diag": {
+          ".validate": "newData.hasChildren() && newData.hasChildren(['seq', 'overall'])",
+          "seq": {
+            ".validate": "newData.isNumber()"
+          },
+          "ts": {
+            ".validate": "newData.isNumber()"
+          },
+          "uptimeMs": {
+            ".validate": "newData.isNumber()"
+          },
+          "overall": {
+            ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+          },
+          "source": {
+            ".validate": "newData.isString() && newData.val().matches(/^(BOOT|COMMAND|SERIAL)$/)"
+          },
+          "freeHeap": {
+            ".validate": "newData.isNumber()"
+          },
+          "resetReason": {
+            ".validate": "newData.isString() && newData.val().length <= 32"
+          },
+          "abnormalResets": {
+            ".validate": "newData.isNumber()"
+          },
+          "buzzerChirped": {
+            ".validate": "newData.isBoolean()"
+          },
+          "checks": {
+            ".validate": "newData.hasChildren()",
+            "oled": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "dht11": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "mq2": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "nvs": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "network": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "memory": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "buzzer": {
+              ".validate": "newData.hasChildren() && newData.hasChild('status')",
+              "status": {
+                ".validate": "newData.isString() && newData.val().matches(/^(PASS|WARN|FAIL)$/)"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "$other": {
+                ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+              }
+            },
+            "$other": {
+              ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+            }
+          },
+          "$other": {
+            ".validate": "newData.isNumber() || newData.isBoolean() || (newData.isString() && newData.val().length <= 128) || newData.hasChildren()"
+          },
+          ".write": "(auth != null && root.child('deviceAccounts').child($deviceId).val() === auth.uid)"
+        },
         "heartbeat": {
           ".validate": "newData.hasChildren() && newData.hasChild('seq')",
           "seq": {
@@ -787,7 +911,7 @@
               ".validate": "newData.isString() && newData.val() === 'cloud'"
             },
             "action": {
-              ".validate": "newData.isString() && newData.val().matches(/^(STAGE_SET|SET_SPEED|ALL_ON|ALL_OFF|EMERGENCY_STOP|EMERGENCY_RESET|SET_SETTINGS|SET_DISPLAY|SILENCE_BUZZER|TEST_BUZZER|PING)$/)"
+              ".validate": "newData.isString() && newData.val().matches(/^(STAGE_SET|SET_SPEED|ALL_ON|ALL_OFF|EMERGENCY_STOP|EMERGENCY_RESET|SET_SETTINGS|SET_DISPLAY|SILENCE_BUZZER|TEST_BUZZER|RUN_DIAG|PING)$/)"
             },
             "params": {
               ".validate": "newData.hasChildren()",

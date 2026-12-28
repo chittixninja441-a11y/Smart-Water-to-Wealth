@@ -31,6 +31,13 @@ bool parseUint64Strict(const char* s, uint64_t& out) {
   return true;
 }
 
+// Stack-allocated float formatting avoids repeated heap String allocations.
+void setFixedFloat(JsonObject obj, const char* key, float val, int decimals) {
+  char buf[20];
+  snprintf(buf, sizeof(buf), "%.*f", decimals, static_cast<double>(val));
+  obj[key] = serialized(buf);
+}
+
 void writeStatusPayload(const TelemetrySnapshot& s,
                         const SafetyManager& safety, JsonObject root) {
   JsonObject tel = root["telemetry"].to<JsonObject>();
@@ -39,21 +46,21 @@ void writeStatusPayload(const TelemetrySnapshot& s,
   tel["uptimeMs"] = s.uptimeMs;
   JsonObject gas = tel["gas"].to<JsonObject>();
   gas["raw"] = s.gas.raw;
-  gas["voltage"] = serialized(String(s.gas.voltage, 2));
-  gas["sensorVoltage"] = serialized(String(s.gas.sensorVoltage, 2));
-  gas["pct"] = serialized(String(s.gas.pct, 1));
+  setFixedFloat(gas, "voltage", s.gas.voltage, 2);
+  setFixedFloat(gas, "sensorVoltage", s.gas.sensorVoltage, 2);
+  setFixedFloat(gas, "pct", s.gas.pct, 1);
   gas["state"] = toString(s.gas.state);
   gas["threshold"] = s.gas.threshold;
   gas["warmupLeftS"] = s.gas.warmupLeftS;
   JsonObject dht = tel["dht"].to<JsonObject>();
-  dht["tempC"] = serialized(String(s.dht.tempC, 1));
-  dht["humidity"] = serialized(String(s.dht.humidity, 1));
+  setFixedFloat(dht, "tempC", s.dht.tempC, 1);
+  setFixedFloat(dht, "humidity", s.dht.humidity, 1);
   dht["ok"] = s.dht.ok;
   dht["state"] = toString(s.dht.state);
-  dht["tempThresholdC"] = serialized(String(s.dht.tempThresholdC, 1));
+  setFixedFloat(dht, "tempThresholdC", s.dht.tempThresholdC, 1);
   dht["ageMs"] = s.dht.ageMs;
   JsonObject turb = tel["turbidity"].to<JsonObject>();
-  turb["ntu"] = serialized(String(s.turbidity.ntu, 1));
+  setFixedFloat(turb, "ntu", s.turbidity.ntu, 1);
   turb["simulated"] = s.turbidity.simulated;
   turb["source"] = s.turbidity.source;
   JsonObject net = tel["net"].to<JsonObject>();
@@ -99,8 +106,8 @@ void writeStatusPayload(const TelemetrySnapshot& s,
   st["gasThresholdRaw"] = s.settings.gasThresholdRaw;
   st["gasHysteresisRaw"] = s.settings.gasHysteresisRaw;
   st["gasWarmupS"] = s.settings.gasWarmupS;
-  st["tempThresholdC"] = serialized(String(s.settings.tempThresholdC, 1));
-  st["tempHysteresisC"] = serialized(String(s.settings.tempHysteresisC, 1));
+  setFixedFloat(st, "tempThresholdC", s.settings.tempThresholdC, 1);
+  setFixedFloat(st, "tempHysteresisC", s.settings.tempHysteresisC, 1);
   st["telemetryIntervalMs"] = s.settings.telemetryIntervalMs;
   st["commandPollMs"] = s.settings.commandPollMs;
   st["failsafeTimeoutS"] = s.settings.failsafeTimeoutS;
@@ -128,6 +135,32 @@ void writeStatusPayload(const TelemetrySnapshot& s,
   disp["appliedAt"] = s.display.appliedAt;
   disp["revision"] = s.display.revision;
 
+  if (s.diag.seq > 0) {
+    JsonObject dg = root["diag"].to<JsonObject>();
+    dg["seq"] = s.diag.seq;
+    dg["ts"] = s.diag.ts;
+    dg["uptimeMs"] = s.diag.uptimeMs;
+    dg["overall"] = toString(s.diag.overall);
+    dg["source"] = toString(s.diag.source);
+    dg["freeHeap"] = s.diag.freeHeap;
+    dg["resetReason"] = s.diag.resetReason;
+    dg["abnormalResets"] = s.diag.abnormalResets;
+    dg["buzzerChirped"] = s.diag.buzzerChirped;
+    JsonObject chk = dg["checks"].to<JsonObject>();
+    auto putCheck = [&](const char* key, const DiagCheckItem& item) {
+      JsonObject c = chk[key].to<JsonObject>();
+      c["status"] = toString(item.status);
+      c["detail"] = item.detail;
+    };
+    putCheck("oled", s.diag.oled);
+    putCheck("dht11", s.diag.dht11);
+    putCheck("mq2", s.diag.mq2);
+    putCheck("nvs", s.diag.nvs);
+    putCheck("network", s.diag.network);
+    putCheck("memory", s.diag.memory);
+    putCheck("buzzer", s.diag.buzzer);
+  }
+
   JsonObject em = root["emergency"].to<JsonObject>();
   em["latched"] = s.emergency.latched;
   em["cause"] = toString(s.emergency.cause);
@@ -145,7 +178,7 @@ void writeStatusPayload(const TelemetrySnapshot& s,
       a["active"] = s.alerts[i].active;
       a["level"] = toString(s.alerts[i].level);
       a["message"] = s.alerts[i].message;
-      a["value"] = serialized(String(s.alerts[i].value, 1));
+      setFixedFloat(a, "value", s.alerts[i].value, 1);
       a["since"] = s.alerts[i].since;
       a["clearedAt"] = s.alerts[i].clearedAt;
     }
@@ -160,7 +193,7 @@ void writeStatusPayload(const TelemetrySnapshot& s,
     a["active"] = hist[i].active;
     a["level"] = toString(hist[i].level);
     a["message"] = hist[i].message;
-    a["value"] = serialized(String(hist[i].value, 1));
+    setFixedFloat(a, "value", hist[i].value, 1);
     a["since"] = hist[i].since;
     a["clearedAt"] = hist[i].clearedAt;
   }

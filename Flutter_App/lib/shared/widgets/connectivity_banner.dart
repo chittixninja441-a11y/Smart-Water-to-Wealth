@@ -108,29 +108,29 @@ Future<void> showConnectivityModeSheet(
         final options = [
           (
             mode: ConnectionMode.hybrid,
-            title: 'Hybrid Mode (Recommended)',
-            subtitle: 'Uses paired Local Wi-Fi when reachable, else Firebase.',
-            icon: Icons.swap_horiz_rounded,
+            title: 'Auto (Recommended)',
+            subtitle: 'Uses Direct Wi-Fi first, falls back to Cloud automatically.',
+            icon: Icons.auto_awesome_rounded,
             accent: AppColors.cyan,
-            badge: 'Auto',
+            badge: 'Smart',
           ),
           (
             mode: ConnectionMode.local,
-            title: 'Local Wi-Fi Mode (Offline)',
+            title: 'Direct Wi-Fi (Offline)',
             subtitle: paired != null
                 ? 'Paired with ${paired.deviceId} @ ${paired.ip}'
                 : 'No internet needed — pair with ESP32 in Settings.',
-            icon: Icons.wifi_lock_rounded,
+            icon: Icons.wifi_rounded,
             accent: AppColors.teal,
             badge: paired != null ? 'Paired' : 'Unpaired',
           ),
           (
             mode: ConnectionMode.cloud,
-            title: 'Firebase Cloud Mode',
+            title: 'Cloud (Remote)',
             subtitle: cloudConfigured
-                ? 'Worldwide remote access via authenticated cloud link.'
+                ? 'Remote access over the internet.'
                 : 'Cloud link is not configured in this build.',
-            icon: Icons.cloud_done_outlined,
+            icon: Icons.cloud_rounded,
             accent: AppColors.running,
             badge: cloudConfigured ? 'Ready' : 'Offline',
           ),
@@ -302,35 +302,36 @@ class CachedDataBanner extends StatelessWidget {
         : AppColors.warning;
 
     final message = switch (status.state) {
-      LivenessState.lastKnownCached => 'Showing last known (cached) state until a fresh heartbeat sequence change is received.',
-      LivenessState.staleTelemetry => 'Telemetry is stale — no heartbeat change recently. Displayed values may be outdated.',
-      LivenessState.deviceOffline => 'Device offline — no heartbeat update received for over 30 s. Values are NOT live.',
-      LivenessState.reconnecting => 'Reconnecting to ESP32 — displayed values are held from the last received frame.',
-      LivenessState.authFailed =>
-        'Authentication failed. Re-sign in or re-pair your local ESP32.',
-      LivenessState.unconfigured => 'No active device link. Sign in for Cloud Mode or pair in Local Wi-Fi Mode.',
+      LivenessState.lastKnownCached => 'Showing saved state — syncing…',
+      LivenessState.staleTelemetry => 'Telemetry stale — check ESP32 link.',
+      LivenessState.deviceOffline => 'ESP32 offline — last values shown.',
+      LivenessState.reconnecting => 'Reconnecting to ESP32…',
+      LivenessState.authFailed => 'Auth expired — sign in or re-pair.',
+      LivenessState.unconfigured => 'Not connected — open Settings to link.',
       _ => status.state.label,
     };
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-        border: Border.all(color: color.withValues(alpha: 0.45)),
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.38)),
       ),
       child: Row(
         children: [
-          Icon(Icons.info_outline_rounded, size: 17, color: color),
+          Icon(Icons.circle, size: 8, color: color),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 11.5,
                 color: color,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),

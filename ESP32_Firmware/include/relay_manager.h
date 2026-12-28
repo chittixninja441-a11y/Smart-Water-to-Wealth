@@ -8,7 +8,8 @@ class RelayChannel {
   RelayChannel(const char* name, uint8_t pin);
 
   void begin();
-  void set(bool on, uint32_t nowMonoMs);
+  // Returns true if state applied/already matched; false if skipped by anti-chatter hold.
+  bool set(bool on, uint32_t nowMonoMs);
   void forceOff(uint32_t nowMonoMs);
   bool isOn() const { return on_; }
 

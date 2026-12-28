@@ -202,4 +202,8 @@ size_t SafetyManager::copyAlertHistoryTo(AlertRecord* dst,
   return n;
 }
 
+uint32_t SafetyManager::abnormalResetCount() const {
+  return gBootCrashState.abnormalCount;
+}
+
 }  // namespace w2w

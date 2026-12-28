@@ -18,6 +18,7 @@ void SharedState::publish(const TelemetrySnapshot& snap) {
     if (stagedDirty_.reported) dirty_.reported = true;
     if (stagedDirty_.settings) dirty_.settings = true;
     if (stagedDirty_.display) dirty_.display = true;
+    if (stagedDirty_.diag) dirty_.diag = true;
     if (stagedDirty_.emergency) dirty_.emergency = true;
     for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
       if (stagedDirty_.alerts[i]) dirty_.alerts[i] = true;
@@ -128,6 +129,14 @@ void SharedState::markDisplayDirty() {
   xSemaphoreGive(mutex_);
 }
 
+void SharedState::markDiagDirty() {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  stagedDirty_.diag = true;
+  hasStagedDirty_ = true;
+  xSemaphoreGive(mutex_);
+}
+
 void SharedState::markEmergencyDirty() {
   if (!mutex_) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
@@ -152,6 +161,7 @@ void SharedState::markAllCloudNodesDirty() {
   dirty_.reported = true;
   dirty_.settings = true;
   dirty_.display = true;
+  dirty_.diag = true;
   dirty_.emergency = true;
   for (size_t i = 0; i < static_cast<size_t>(AlertType::COUNT); ++i) {
     dirty_.alerts[i] = true;
@@ -185,6 +195,13 @@ void SharedState::requeueDisplayDirty() {
   if (!mutex_) return;
   xSemaphoreTake(mutex_, portMAX_DELAY);
   dirty_.display = true;
+  xSemaphoreGive(mutex_);
+}
+
+void SharedState::requeueDiagDirty() {
+  if (!mutex_) return;
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  dirty_.diag = true;
   xSemaphoreGive(mutex_);
 }
 

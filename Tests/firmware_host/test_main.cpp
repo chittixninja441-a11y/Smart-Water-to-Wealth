@@ -947,6 +947,101 @@ void testBuzzerTestCommandCore() {
   pass("buzzer_test_command_core");
 }
 
+void testSelfRunDiagnosticsCore() {
+  // 1. All healthy inputs -> PASS
+  DiagInputs ok;
+  ok.seq = 1;
+  ok.uptimeMs = 5000;
+  ok.source = DiagSource::BOOT;
+  ok.oledProbeOk = true;
+  ok.oledDriver = OledDriver::SH1106;
+  ok.oledAddress = 0x3C;
+  ok.dhtOk = true;
+  ok.dhtTempC = 29.5f;
+  ok.dhtHumidity = 55.0f;
+  ok.gasState = GasState::NORMAL;
+  ok.gasRaw = 750;
+  ok.gasSensorVoltage = 1.2f;
+  ok.nvsOk = true;
+  ok.hasWifi = true;
+  ok.hasCloud = true;
+  ok.isDefaultPin = false;
+  ok.connectionMode = ConnectionMode::HYBRID;
+  ok.wifiConnected = true;
+  ok.rssi = -58;
+  ok.ntpSynced = true;
+  ok.cloudOnline = true;
+  ok.cloudState = CloudState::ONLINE;
+  ok.freeHeap = 140000;
+  ok.resetReason = "POWERON";
+  DiagReport rOk = evaluateDiagnostics(ok);
+  EXPECT_EQ_INT(static_cast<int>(rOk.overall), static_cast<int>(DiagStatus::PASS),
+                "healthy diag overall PASS");
+
+  // 2. Default PIN + weak Wi-Fi -> WARN
+  DiagInputs warnIn = ok;
+  warnIn.isDefaultPin = true;
+  warnIn.rssi = -85;
+  DiagReport rWarn = evaluateDiagnostics(warnIn);
+  EXPECT_EQ_INT(static_cast<int>(rWarn.overall), static_cast<int>(DiagStatus::WARN),
+                "warn diag rollup");
+  EXPECT_EQ_INT(static_cast<int>(rWarn.nvs.status), static_cast<int>(DiagStatus::WARN),
+                "default PIN warns");
+  EXPECT_EQ_INT(static_cast<int>(rWarn.network.status), static_cast<int>(DiagStatus::WARN),
+                "weak Wi-Fi warns");
+
+  // 3. DHT fault or low heap -> FAIL
+  DiagInputs failIn = ok;
+  failIn.dhtOk = false;
+  failIn.dhtFault = true;
+  failIn.freeHeap = 20000;
+  DiagReport rFail = evaluateDiagnostics(failIn);
+  EXPECT_EQ_INT(static_cast<int>(rFail.overall), static_cast<int>(DiagStatus::FAIL),
+                "fail diag rollup");
+  EXPECT_EQ_INT(static_cast<int>(rFail.dht11.status), static_cast<int>(DiagStatus::FAIL),
+                "dht fault fails");
+  EXPECT_EQ_INT(static_cast<int>(rFail.memory.status), static_cast<int>(DiagStatus::FAIL),
+                "low heap fails");
+
+  // 4. RUN_DIAG command allowed even in SAFE_MODE; viewer rejected; no motor effects
+  CommandCore core;
+  HwCapabilities caps;
+  core.reset("w2w-esp32-01", caps);
+  ReportedState rep;
+  SystemSettings set;
+  DisplayState disp;
+  SafetyLogic safety;
+  safety.enterBootSafeMode(1766500000000ULL);
+  const uint64_t boot = 1766500000000ULL;
+
+  auto dCmd = makeCmd("c1766500001000-00000020", "cloud", "uid-op",
+                      CommandAction::RUN_DIAG, boot + 1000, 15000, 1000);
+  dCmd.hasChirpBuzzer = true;
+  dCmd.chirpBuzzer = true;
+  auto rCmd = core.process(dCmd, makeTime(true, boot, boot + 1000, 1000),
+                           rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rCmd.ack.status),
+                static_cast<int>(CommandStatus::EXECUTED),
+                "RUN_DIAG allowed in SAFE_MODE");
+  EXPECT_TRUE(rCmd.effects.runDiag && rCmd.effects.diagChirpBuzzer,
+              "RUN_DIAG sets effects");
+  EXPECT_TRUE(!rCmd.effects.setStage1 && !rCmd.effects.setStage3 &&
+                  !rCmd.effects.setStage4 && !rCmd.effects.setStage5 &&
+                  !rCmd.effects.startAllStaggered,
+              "RUN_DIAG never actuates motors/relays");
+
+  auto vCmd = makeCmd("c1766500001000-00000021", "cloud", "uid-view",
+                      CommandAction::RUN_DIAG, boot + 1100, 15000, 1100);
+  copyStr(vCmd.senderRole, sizeof(vCmd.senderRole), "viewer");
+  auto rViewer = core.process(vCmd, makeTime(true, boot, boot + 1100, 1100),
+                              rep, set, disp, safety, false, false);
+  EXPECT_EQ_INT(static_cast<int>(rViewer.ack.error),
+                static_cast<int>(CommandError::UNAUTHORIZED),
+                "viewer cannot RUN_DIAG");
+
+  pass("self_run_diagnostics_core");
+}
+
 }  // namespace
 
 int main() {
@@ -965,6 +1060,7 @@ int main() {
   testCloudLinkPolicy();
   testPendingLiveEstopRejectedAfterReboot();
   testBuzzerTestCommandCore();
+  testSelfRunDiagnosticsCore();
 
   printf("\nHost tests summary: %d passed, %d failed\n", gPassed, gFailed);
   return gFailed == 0 ? 0 : 1;

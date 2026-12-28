@@ -11,6 +11,7 @@ import '../../domain/models/desired_state.dart';
 import '../../domain/models/device_command.dart';
 import '../../domain/models/device_settings.dart';
 import '../../domain/models/device_snapshot.dart';
+import '../../domain/models/diag_report.dart';
 import '../../domain/models/display_state.dart';
 import '../../domain/models/emergency_state.dart';
 import '../../domain/models/heartbeat.dart';
@@ -153,6 +154,12 @@ class LocalDeviceRepository implements DeviceRepository {
     if (map['display'] is Map) {
       _snapshot = _snapshot.copyWith(
         display: DisplayState.fromJson(asStringMap(map['display'])),
+      );
+    }
+
+    if (map['diag'] is Map) {
+      _snapshot = _snapshot.copyWith(
+        diag: DiagReport.fromJson(asStringMap(map['diag'])),
       );
     }
 

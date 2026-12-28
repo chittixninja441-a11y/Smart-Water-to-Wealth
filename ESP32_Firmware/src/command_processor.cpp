@@ -129,6 +129,10 @@ bool parseCommandJson(const JsonObjectConst& obj, bool fromLocal,
         out.buzzerTestStop = isStop;
       }
     }
+    if (!params["chirpBuzzer"].isNull() && params["chirpBuzzer"].is<bool>()) {
+      out.hasChirpBuzzer = true;
+      out.chirpBuzzer = params["chirpBuzzer"].as<bool>();
+    }
 
     if (out.action == CommandAction::SET_SETTINGS) {
       SettingsPatch& p = out.settingsPatch;
@@ -316,8 +320,16 @@ void CommandProcessor::applyEffects(
     motors.stage1().setSpeed(fx.stage1Speed, nowMonoMs);
   }
   if (fx.setStage3) {
-    if (fx.stage3On) relays.pump().set(true, nowMonoMs);
-    else relays.pump().forceOff(nowMonoMs);
+    if (fx.stage3On) {
+      if (!relays.pump().set(true, nowMonoMs)) {
+        ack.status = CommandStatus::REJECTED;
+        ack.error = CommandError::BUSY;
+        copyStr(ack.result, sizeof(ack.result),
+                "stage3 anti-chatter hold; retry in 1s");
+      }
+    } else {
+      relays.pump().forceOff(nowMonoMs);
+    }
     reported.stage3On = relays.pump().isOn();
   }
   if (fx.setStage4) {
@@ -330,8 +342,16 @@ void CommandProcessor::applyEffects(
     motors.stage4().setSpeed(fx.stage4Speed, nowMonoMs);
   }
   if (fx.setStage5) {
-    if (fx.stage5On) relays.heatLed().set(true, nowMonoMs);
-    else relays.heatLed().forceOff(nowMonoMs);
+    if (fx.stage5On) {
+      if (!relays.heatLed().set(true, nowMonoMs)) {
+        ack.status = CommandStatus::REJECTED;
+        ack.error = CommandError::BUSY;
+        copyStr(ack.result, sizeof(ack.result),
+                "stage5 anti-chatter hold; retry in 1s");
+      }
+    } else {
+      relays.heatLed().forceOff(nowMonoMs);
+    }
     reported.stage5On = relays.heatLed().isOn();
   }
   if (fx.startAllStaggered) {
@@ -382,6 +402,9 @@ void CommandProcessor::applyEffects(
   if (fx.displayChanged) {
     cfg.saveDisplayConfig(display);
     shared.markDisplayDirty();
+  }
+  if (fx.runDiag && onDiag_) {
+    onDiag_(fx.diagChirpBuzzer, nowMonoMs);
   }
   if (fx.stateChanged) {
     reported.ts = nowEpochMs;

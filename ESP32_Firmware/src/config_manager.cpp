@@ -48,9 +48,11 @@ void ConfigManager::loadCompileDefaultsLocked() {
 void ConfigManager::loadLocked() {
   Preferences prefs;
   if (!prefs.begin(kNvsNs, true)) {
+    nvsOk_ = false;
     loadCompileDefaultsLocked();
     return;
   }
+  nvsOk_ = true;
   copyStr(wifi_.ssid, sizeof(wifi_.ssid),
           prefs.getString("wifi_ssid", DEFAULT_WIFI_SSID).c_str());
   copyStr(wifi_.password, sizeof(wifi_.password),
@@ -258,6 +260,29 @@ bool ConfigManager::hasCloudConfig() const {
             cloud_.password[0] && isValidDeviceId(cloud_.deviceId);
   xSemaphoreGive(mutex_);
   return ok;
+}
+
+bool ConfigManager::hasWifiConfig() const {
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  bool ok = wifi_.ssid[0] != '\0';
+  xSemaphoreGive(mutex_);
+  return ok;
+}
+
+bool ConfigManager::nvsOk() const {
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  bool ok = nvsOk_;
+  xSemaphoreGive(mutex_);
+  return ok;
+}
+
+bool ConfigManager::isDefaultPin() const {
+  xSemaphoreTake(mutex_, portMAX_DELAY);
+  const char* defPin =
+      isValidPinDigits(DEFAULT_DEVICE_PIN) ? DEFAULT_DEVICE_PIN : "246810";
+  bool isDef = strEq(pinHmac_, defPin) || strEq(pinHmac_, "246810");
+  xSemaphoreGive(mutex_);
+  return isDef;
 }
 
 void ConfigManager::deviceId(char* out, size_t outSize) const {

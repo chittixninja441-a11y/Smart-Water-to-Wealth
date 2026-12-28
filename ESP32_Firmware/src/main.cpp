@@ -82,6 +82,9 @@ LocalServer gLocal;
 SystemSettings gSettings;
 DisplayState gDisplay;
 ReportedState gReported;
+DiagReport gDiag;
+uint32_t gDiagSeq = 0;
+bool gBootDiagDone = false;
 bool gGasAlarm = false;
 bool gTempAlarm = false;
 
@@ -156,12 +159,84 @@ void publishSnapshotNow(uint32_t nowMs) {
   snap.heartbeat.mode = gSettings.connectionMode;
   snap.heartbeat.rssi = snap.net.rssi;
 
+  snap.diag = gDiag;
   snap.safeMode = gSafety.logic().isSafeMode();
   snap.ntpSynced = gWifi.ntpSynced();
   snap.buzzerSilenced = gBuzzer.isSilenced(nowMs);
   snap.buzzerSilenceLeftS = gBuzzer.silenceLeftS(nowMs);
 
   gShared.publish(snap);
+}
+
+void runSelfDiagnostics(DiagSource source, bool chirpBuzzer, uint32_t nowMs) {
+  DiagInputs in;
+  in.seq = ++gDiagSeq;
+  in.ts = gWifi.nowEpochMs();
+  in.uptimeMs = nowMs;
+  in.source = source;
+
+  in.oledWasDetected = gOled.detected();
+  in.oledDriver = gOled.driver();
+  in.oledProbeOk = gOled.probeNow();
+  in.oledAddress = gOled.address();
+
+  const DhtReading& dht = gDht.reading();
+  in.dhtOk = dht.ok;
+  in.dhtFault = gDht.isFault();
+  in.dhtTempC = dht.tempC;
+  in.dhtHumidity = dht.humidity;
+
+  const GasReading& gas = gMq2.reading();
+  in.gasState = gas.state;
+  in.gasRaw = gas.raw;
+  in.gasSensorVoltage = gas.sensorVoltage;
+  in.gasThreshold = gas.threshold;
+  in.gasWarmupLeftS = gas.warmupLeftS;
+
+  in.nvsOk = gConfig.nvsOk();
+  in.hasWifi = gConfig.hasWifiConfig();
+  in.hasCloud = gConfig.hasCloudConfig();
+  in.isDefaultPin = gConfig.isDefaultPin();
+
+  in.connectionMode = gSettings.connectionMode;
+  in.wifiConnected = gWifi.staConnected();
+  in.apActive = gWifi.apActive();
+  in.rssi = gWifi.rssi();
+  in.ntpSynced = gWifi.ntpSynced();
+  in.cloudOnline = gShared.cloudOnline();
+  in.cloudState = gShared.cloudState();
+
+  in.freeHeap = ESP.getFreeHeap();
+  in.resetReason = gSafety.resetReasonStr();
+  in.abnormalResets = gSafety.abnormalResetCount();
+  in.safeMode = gSafety.logic().isSafeMode();
+
+  in.buzzerSilenced = gBuzzer.isSilenced(nowMs);
+  in.buzzerSilenceLeftS = gBuzzer.silenceLeftS(nowMs);
+  if (chirpBuzzer && source != DiagSource::BOOT) {
+    if (in.safeMode || gGasAlarm || gTempAlarm ||
+        gSafety.logic().isEmergencyLatched()) {
+      in.buzzerChirpBlocked = true;
+    } else {
+      in.buzzerChirped = gBuzzer.chirpOnce(50u, nowMs);
+      if (!in.buzzerChirped) in.buzzerChirpBlocked = true;
+    }
+  }
+
+  gDiag = evaluateDiagnostics(in);
+  Serial.printf("[DIAG] #%lu (%s) overall=%s\n",
+                static_cast<unsigned long>(gDiag.seq), toString(gDiag.source),
+                toString(gDiag.overall));
+  Serial.printf("  OLED   : %-4s | %s\n", toString(gDiag.oled.status), gDiag.oled.detail);
+  Serial.printf("  DHT11  : %-4s | %s\n", toString(gDiag.dht11.status), gDiag.dht11.detail);
+  Serial.printf("  MQ-2   : %-4s | %s\n", toString(gDiag.mq2.status), gDiag.mq2.detail);
+  Serial.printf("  NVS    : %-4s | %s\n", toString(gDiag.nvs.status), gDiag.nvs.detail);
+  Serial.printf("  Network: %-4s | %s\n", toString(gDiag.network.status), gDiag.network.detail);
+  Serial.printf("  Memory : %-4s | %s\n", toString(gDiag.memory.status), gDiag.memory.detail);
+  Serial.printf("  Buzzer : %-4s | %s\n", toString(gDiag.buzzer.status), gDiag.buzzer.detail);
+
+  gShared.markDiagDirty();
+  publishSnapshotNow(nowMs);
 }
 
 void printSerialStatus() {
@@ -195,7 +270,7 @@ void printSerialStatus() {
                 gReported.stage5On ? "ON" : "OFF",
                 toString(gSafety.logic().currentLock(gGasAlarm, gTempAlarm)),
                 static_cast<unsigned long>(gReported.revision));
-  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | status | factory-reset CONFIRM");
+  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | diag [chirp] | status | factory-reset CONFIRM");
 }
 
 void handleSerialCommand(char* line) {
@@ -218,6 +293,9 @@ void handleSerialCommand(char* line) {
 
   if (strEq(argv[0], "status")) {
     printSerialStatus();
+  } else if (strEq(argv[0], "diag")) {
+    const bool chirp = argc >= 2 && (strEq(argv[1], "chirp") || strEq(argv[1], "CHIRP"));
+    runSelfDiagnostics(DiagSource::SERIAL_CLI, chirp, millis());
   } else if (strEq(argv[0], "wifi")) {
     if (argc < 2) {
       Serial.println("[CLI] Usage: wifi <ssid> <pass>");
@@ -362,6 +440,9 @@ void setup() {
   caps.stage5Verified = HW_STAGE5_VERIFIED != 0;
   caps.powerBudgetVerified = HW_POWER_BUDGET_VERIFIED != 0;
   gCmdProc.begin(devId, caps);
+  gCmdProc.setDiagCallback([](bool chirpBuzzer, uint32_t tsMs) {
+    runSelfDiagnostics(DiagSource::COMMAND, chirpBuzzer, tsMs);
+  });
 
   // 7. Wi-Fi (STA + SoftAP policy) & LocalServer (port 80 + UDP 4210)
   gWifi.begin(gConfig, gSettings.connectionMode);
@@ -421,6 +502,13 @@ void loop() {
   gMq2.update(nowMs, gSettings);
   gDht.update(nowMs, gSettings);
   gTurbidity.update(gRelays.pump().isOn(), nowMs);
+
+  // Automatic non-moving Self-Run Diagnostics ~4s after boot once sensors
+  // and Wi-Fi have had a chance to settle (motors/pump never start).
+  if (!gBootDiagDone && nowMs >= 4000u) {
+    gBootDiagDone = true;
+    runSelfDiagnostics(DiagSource::BOOT, false, nowMs);
+  }
 
   gGasAlarm = gMq2.isAlarm();
   gTempAlarm = gDht.isAlarm();

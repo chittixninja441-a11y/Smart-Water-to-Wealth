@@ -25,7 +25,7 @@ const DEVICE_ID_RE = '/^[a-z0-9-]{3,32}$/';
 const COMMAND_ID_RE = '/^c[0-9]{10,14}-[0-9a-f]{8}$/';
 const ACK_ID_RE = '/^[A-Za-z0-9_-]{1,64}$/'; // cloud ids + local ids mirrored by the device
 const ACTIONS = ['STAGE_SET', 'SET_SPEED', 'ALL_ON', 'ALL_OFF', 'EMERGENCY_STOP', 'EMERGENCY_RESET',
-  'SET_SETTINGS', 'SET_DISPLAY', 'SILENCE_BUZZER', 'TEST_BUZZER', 'PING'];
+  'SET_SETTINGS', 'SET_DISPLAY', 'SILENCE_BUZZER', 'TEST_BUZZER', 'RUN_DIAG', 'PING'];
 const ALERT_TYPES = ['GAS_HIGH', 'TEMP_HIGH', 'GAS_SENSOR_FAULT', 'DHT_FAULT', 'EMERGENCY_STOP',
   'FAILSAFE', 'MOTOR_TIMEOUT', 'SAFE_MODE'];
 
@@ -69,6 +69,13 @@ const reportedStage = obj({
   $other: lenientOther,
 });
 const desiredStage = obj({ on: bool, speed: range(0, 100), $other: deny });
+
+// ---------------------------------------------------------------- diag node (§2.13)
+const diagCheckNode = obj({
+  status: oneOf(['PASS', 'WARN', 'FAIL']),
+  detail: str(64),
+  $other: lenientOther,
+}, "newData.hasChild('status')");
 
 // ---------------------------------------------------------------- alert object (§2.12)
 const alertFields = {
@@ -210,6 +217,29 @@ const rules = {
           appliedAt: num, revision: num,
           $other: lenientOther,
         }), { '.write': isDevice }),
+
+        diag: Object.assign(obj({
+          seq: num,
+          ts: num,
+          uptimeMs: num,
+          overall: oneOf(['PASS', 'WARN', 'FAIL']),
+          source: oneOf(['BOOT', 'COMMAND', 'SERIAL']),
+          freeHeap: num,
+          resetReason: str(32),
+          abnormalResets: num,
+          buzzerChirped: bool,
+          checks: obj({
+            oled: diagCheckNode,
+            dht11: diagCheckNode,
+            mq2: diagCheckNode,
+            nvs: diagCheckNode,
+            network: diagCheckNode,
+            memory: diagCheckNode,
+            buzzer: diagCheckNode,
+            $other: lenientOther,
+          }),
+          $other: lenientOther,
+        }, "newData.hasChildren(['seq', 'overall'])"), { '.write': isDevice }),
 
         heartbeat: Object.assign(obj({
           seq: num, uptimeMs: num, ts: num, serverTs: num, online: bool,

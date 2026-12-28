@@ -19,9 +19,7 @@ class SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
+    return Container(
       padding: padding,
       decoration: BoxDecoration(
         color:
@@ -97,7 +95,7 @@ class SectionHeader extends StatelessWidget {
         ),
         if (trailing != null) ...[
           const SizedBox(width: AppSpacing.sm),
-          trailing!,
+          Flexible(child: trailing!),
         ],
       ],
     );

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/constants/protocol_constants.dart';
+import '../../core/services/demo_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/command_utils.dart';
 import '../../domain/models/connection_status.dart';
@@ -39,11 +40,16 @@ class DashboardScreen extends ConsumerWidget {
     final connectionMode = ref.watch(
       appPreferencesProvider.select((p) => p.connectionMode),
     );
+    final demo = ref.watch(demoControllerProvider);
+    final simMode = demo.simActive;
     final tel = snap.telemetry;
     final activeAlerts = snap.unacknowledgedActiveAlerts;
     final gasFault =
-        (tel?.gas.isFault == true) ||
-        snap.activeAlerts.any((a) => a.active && a.type == 'GAS_SENSOR_FAULT');
+        !simMode &&
+        ((tel?.gas.isFault == true) ||
+            snap.activeAlerts.any(
+              (a) => a.active && a.type == 'GAS_SENSOR_FAULT',
+            ));
     final headlineColor = switch (snap.connectionStatus.state) {
       LivenessState.cloudConnected => AppColors.running,
       LivenessState.localConnected => AppColors.cyan,
@@ -51,7 +57,6 @@ class DashboardScreen extends ConsumerWidget {
       LivenessState.staleTelemetry => AppColors.warning,
       _ => AppColors.emergency,
     };
-    final estopBusy = inFlight.contains(ProtocolActions.emergencyStop);
     final allOffBusy =
         inFlight.contains(ProtocolActions.allOff) ||
         snap.isActionPending(ProtocolActions.allOff);
@@ -70,131 +75,79 @@ class DashboardScreen extends ConsumerWidget {
         CachedDataBanner(status: snap.connectionStatus),
         if (!snap.isLive) const SizedBox(height: 12),
 
-        // Hero status & prominent EMERGENCY STOP
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 700;
-            final summaryCard = SectionCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        // Hero status card (E-STOP already lives in the top AppBar)
+        SectionCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ConnectivityChip(
-                        status: snap.connectionStatus,
-                        onTap: () => showConnectivityModeSheet(
-                          context,
-                          ref,
-                          onOpenSettings: onNavigateSettings,
-                        ),
-                      ),
-                      StatusPill(
-                        label: role.label,
-                        color: role.canControl
-                            ? AppColors.cyan
-                            : AppColors.warning,
-                        icon: role.canControl
-                            ? Icons.verified_user_outlined
-                            : Icons.visibility_outlined,
-                      ),
-                      if (snap.meta?.fwVersion.isNotEmpty == true)
-                        StatusPill(
-                          label: 'FW v${snap.meta!.fwVersion}',
-                          color: AppColors.teal,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    snap.connectionStatus.primaryHeadline(),
-                    key: const Key('home_status_headline'),
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w900,
-                      color: headlineColor,
+                  ConnectivityChip(
+                    status: snap.connectionStatus,
+                    onTap: () => showConnectivityModeSheet(
+                      context,
+                      ref,
+                      onOpenSettings: onNavigateSettings,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    snap.isLive
-                        ? 'Outputs reported active: ${snap.reportedState.activeOutputCount}/4 • Uptime ${formatUptime(snap.heartbeat?.uptimeMs ?? tel?.uptimeMs ?? 0)}'
-                        : 'Live control is paused until the ESP32 reconnects.',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  StatusPill(
+                    label: role.label,
+                    color: role.canControl
+                        ? AppColors.cyan
+                        : AppColors.warning,
+                    icon: role.canControl
+                        ? Icons.verified_user_outlined
+                        : Icons.visibility_outlined,
                   ),
-                  if (snap.reportedState.hasSafetyLock) ...[
-                    const SizedBox(height: 8),
+                  if (snap.meta?.fwVersion.isNotEmpty == true)
                     StatusPill(
-                      label:
-                          'Safety Lock: ${safetyLockLabel(snap.reportedState.safetyLock)}',
-                      color: AppColors.emergency,
-                      icon: Icons.lock_rounded,
+                      label: 'v${snap.meta!.fwVersion}',
+                      color: AppColors.teal,
                     ),
-                  ],
-                  const SizedBox(height: 12),
-                  _ConnectivityModeBar(
-                    selected: connectionMode,
-                    onSelect: (m) => ref
-                        .read(appPreferencesProvider.notifier)
-                        .setConnectionMode(m),
-                    onManage: onNavigateSettings,
-                  ),
                 ],
               ),
-            );
-
-            final estopCard = SizedBox(
-              width: isWide ? 240 : double.infinity,
-              child: FilledButton.icon(
-                key: const Key('dashboard_emergency_stop_button'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.emergency,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(64),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppSpacing.radius),
-                  ),
-                ),
-                onPressed: estopBusy
-                    ? null
-                    : () => triggerEmergencyStopFlow(context, ref),
-                icon: estopBusy
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.emergency_rounded, size: 28),
-                label: Text(
-                  estopBusy ? 'SENDING...' : 'EMERGENCY STOP',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
-                  ),
+              const SizedBox(height: 10),
+              Text(
+                snap.isLive
+                    ? snap.connectionStatus.primaryHeadline()
+                    : (snap.connectionStatus.state == LivenessState.reconnecting
+                          ? 'Connecting…'
+                          : 'Device Offline'),
+                key: const Key('home_status_headline'),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w900,
+                  color: headlineColor,
                 ),
               ),
-            );
-
-            if (isWide) {
-              return IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: summaryCard),
-                    const SizedBox(width: 12),
-                    estopCard,
-                  ],
+              const SizedBox(height: 2),
+              Text(
+                snap.isLive
+                    ? 'Outputs ON: ${snap.reportedState.activeOutputCount}/4 • Uptime ${formatUptime(snap.heartbeat?.uptimeMs ?? tel?.uptimeMs ?? 0)}'
+                    : 'Waiting for ESP32 heartbeat…',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (snap.reportedState.hasSafetyLock) ...[
+                const SizedBox(height: 8),
+                StatusPill(
+                  label:
+                      'Lock: ${safetyLockLabel(snap.reportedState.safetyLock)}',
+                  color: AppColors.emergency,
+                  icon: Icons.lock_rounded,
                 ),
-              );
-            }
-            return Column(
-              children: [summaryCard, const SizedBox(height: 12), estopCard],
-            );
-          },
+              ],
+              const SizedBox(height: 12),
+              _ConnectivityModeBar(
+                selected: connectionMode,
+                onSelect: (m) => ref
+                    .read(appPreferencesProvider.notifier)
+                    .setConnectionMode(m),
+                onManage: onNavigateSettings,
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 16),
 
@@ -214,67 +167,86 @@ class DashboardScreen extends ConsumerWidget {
                   width: cardWidth,
                   child: _SensorKpiCard(
                     label: 'MQ-2 Gas (raw ADC)',
-                    value:
-                        snap.isLive && tel?.gas.raw != null && !gasFault
-                        ? '${tel!.gas.raw}'
-                        : (gasFault ? 'FAULT' : '--'),
-                    sublabel: gasFault
-                        ? 'Sensor fault: gas protection NOT working'
-                        : (tel?.gas.isWarmup == true
-                              ? 'Warming up (${tel!.gas.warmupLeftS}s)'
-                              : 'Not ppm • Thr ${tel?.gas.threshold ?? snap.settings.gasThresholdRaw}'),
+                    value: simMode
+                        ? '${demo.simGasRaw.round()}'
+                        : (snap.isLive && tel?.gas.raw != null && !gasFault
+                              ? '${tel!.gas.raw}'
+                              : (gasFault ? 'FAULT' : '--')),
+                    sublabel: simMode
+                        ? 'DEMO / SIMULATION — not real ADC'
+                        : (gasFault
+                              ? 'Sensor fault: gas protection NOT working'
+                              : (tel?.gas.isWarmup == true
+                                    ? 'Warming up (${tel!.gas.warmupLeftS}s)'
+                                    : 'Not ppm • Thr ${tel?.gas.threshold ?? snap.settings.gasThresholdRaw}')),
                     icon: gasFault ? Icons.error_rounded : Icons.air_rounded,
-                    color: (gasFault || tel?.gas.isAlarm == true)
-                        ? AppColors.emergency
-                        : (tel?.gas.isWarmup == true
-                              ? AppColors.warning
-                              : AppColors.cyan),
+                    color: simMode
+                        ? AppColors.warning
+                        : ((gasFault || tel?.gas.isAlarm == true)
+                              ? AppColors.emergency
+                              : (tel?.gas.isWarmup == true
+                                    ? AppColors.warning
+                                    : AppColors.cyan)),
+                    badge: simMode ? 'DEMO SIM' : null,
                   ),
                 ),
                 SizedBox(
                   width: cardWidth,
                   child: _SensorKpiCard(
                     label: 'Temperature',
-                    value:
-                        snap.isLive &&
-                            tel?.dht.tempC != null &&
-                            !tel!.dht.isFault
-                        ? '${tel.dht.tempC!.toStringAsFixed(1)} °C'
-                        : (tel?.dht.isFault == true ? 'FAULT' : '--'),
-                    sublabel:
-                        'DHT11 • Thr ${(tel?.dht.tempThresholdC ?? snap.settings.tempThresholdC).toStringAsFixed(0)} °C',
+                    value: simMode
+                        ? '${demo.simTempC.toStringAsFixed(1)} °C'
+                        : (snap.isLive &&
+                                  tel?.dht.tempC != null &&
+                                  !tel!.dht.isFault
+                              ? '${tel.dht.tempC!.toStringAsFixed(1)} °C'
+                              : (tel?.dht.isFault == true ? 'FAULT' : '--')),
+                    sublabel: simMode
+                        ? 'DEMO / SIMULATION — not real DHT11'
+                        : 'DHT11 • Thr ${(tel?.dht.tempThresholdC ?? snap.settings.tempThresholdC).toStringAsFixed(0)} °C',
                     icon: Icons.thermostat_rounded,
-                    color: tel?.dht.isAlarm == true
-                        ? AppColors.emergency
-                        : AppColors.running,
+                    color: simMode
+                        ? AppColors.warning
+                        : (tel?.dht.isAlarm == true
+                              ? AppColors.emergency
+                              : AppColors.running),
+                    badge: simMode ? 'DEMO SIM' : null,
                   ),
                 ),
                 SizedBox(
                   width: cardWidth,
                   child: _SensorKpiCard(
                     label: 'Humidity',
-                    value:
-                        snap.isLive &&
-                            tel?.dht.humidity != null &&
-                            !tel!.dht.isFault
-                        ? '${tel.dht.humidity!.toStringAsFixed(0)} %'
-                        : (tel?.dht.isFault == true ? 'FAULT' : '--'),
-                    sublabel: 'DHT11 relative humidity',
+                    value: simMode
+                        ? '${demo.simHumidity.round()} %'
+                        : (snap.isLive &&
+                                  tel?.dht.humidity != null &&
+                                  !tel!.dht.isFault
+                              ? '${tel.dht.humidity!.toStringAsFixed(0)} %'
+                              : (tel?.dht.isFault == true ? 'FAULT' : '--')),
+                    sublabel: simMode
+                        ? 'DEMO / SIMULATION — not real DHT11'
+                        : 'DHT11 relative humidity',
                     icon: Icons.water_rounded,
-                    color: AppColors.info,
+                    color: simMode ? AppColors.warning : AppColors.info,
+                    badge: simMode ? 'DEMO SIM' : null,
                   ),
                 ),
                 SizedBox(
                   width: cardWidth,
                   child: _SensorKpiCard(
                     label: 'Turbidity',
-                    value: snap.isLive && tel?.turbidity.ntu != null
-                        ? '${tel!.turbidity.ntu!.toStringAsFixed(1)} NTU'
-                        : '--',
-                    sublabel: 'SIMULATED value',
+                    value: simMode
+                        ? '${demo.simTurbidity.toStringAsFixed(1)} NTU'
+                        : (snap.isLive && tel?.turbidity.ntu != null
+                              ? '${tel!.turbidity.ntu!.toStringAsFixed(1)} NTU'
+                              : '--'),
+                    sublabel: simMode
+                        ? 'DEMO / SIMULATION value'
+                        : 'SIMULATED value',
                     icon: Icons.opacity_rounded,
                     color: AppColors.warning,
-                    badge: 'SIMULATED',
+                    badge: simMode ? 'DEMO SIM' : 'SIMULATED',
                   ),
                 ),
               ],
@@ -448,17 +420,6 @@ class DashboardScreen extends ConsumerWidget {
                           icon: Icons.monitor_rounded,
                           accent: AppColors.running,
                           onTap: onNavigateOled,
-                        ),
-                        _QuickActionTile(
-                          title: 'Connectivity',
-                          subtitle: connectionMode.shortLabel,
-                          icon: Icons.settings_input_antenna_rounded,
-                          accent: AppColors.warning,
-                          onTap: () => showConnectivityModeSheet(
-                            context,
-                            ref,
-                            onOpenSettings: onNavigateSettings,
-                          ),
                         ),
                         _QuickActionTile(
                           title: pingBusy ? 'Sending...' : 'PING',
@@ -738,20 +699,20 @@ class _ConnectivityModeBar extends StatelessWidget {
     final modes = const [
       (
         mode: ConnectionMode.hybrid,
-        label: 'Hybrid',
-        icon: Icons.swap_horiz_rounded,
+        label: 'Auto',
+        icon: Icons.auto_awesome_rounded,
         accent: AppColors.cyan,
       ),
       (
         mode: ConnectionMode.local,
-        label: 'Local Wi-Fi',
-        icon: Icons.wifi_lock_rounded,
+        label: 'Direct Wi-Fi',
+        icon: Icons.wifi_rounded,
         accent: AppColors.teal,
       ),
       (
         mode: ConnectionMode.cloud,
-        label: 'Firebase',
-        icon: Icons.cloud_outlined,
+        label: 'Cloud',
+        icon: Icons.cloud_rounded,
         accent: AppColors.running,
       ),
     ];
@@ -765,8 +726,8 @@ class _ConnectivityModeBar extends StatelessWidget {
           spacing: 8,
           runSpacing: 4,
           children: [
-            Text(
-              'CONNECTIVITY',
+              Text(
+              'LINK MODE',
               style: TextStyle(
                 fontSize: 10.5,
                 fontWeight: FontWeight.w800,
@@ -809,8 +770,7 @@ class _ConnectivityModeBar extends StatelessWidget {
             return InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: () => onSelect(m.mode),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
+              child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 7,

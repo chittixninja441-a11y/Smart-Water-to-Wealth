@@ -4,15 +4,18 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../constants/protocol_constants.dart';
 import '../../domain/models/device_snapshot.dart';
 import '../../domain/models/telemetry.dart';
+import '../constants/protocol_constants.dart';
 
 /// State for the app-side Exhibition Demo & Simulated Sensor Preview.
 ///
 /// Safety guarantees:
 /// - Real hardware test runs stages ONE AT A TIME via the normal command path
 ///   (Stage 1 and Stage 4 NEVER overlap; Stage 2 MQ-2 is read-only).
+/// - Default full 5-stage demo completes in **60 seconds (1:00)**:
+///   S1 Mix (12s) → 2s pause → S2 Gas Check (8s) → S3 Pump (12s) → 2s pause →
+///   S4 Bioplastic (12s) → 2s pause → S5 Heat-Sim LED (10s) → ALL OFF.
 /// - Simulated sensor data is strictly in-memory UI preview (OFF by default,
 ///   clearly labeled `DEMO / SIMULATION`, auto-stops after 120s, and never
 ///   writes to Firebase or suppresses real safety alarms).
@@ -20,6 +23,10 @@ class DemoState {
   final bool sequenceRunning;
   final int currentStep; // 0 idle, 1..5 active stage
   final String stepLabel;
+  final bool inPause;
+  final int stepSecondsLeft;
+  final int totalSecondsLeft;
+  final int totalDurationS;
   final String? sequenceMessage;
   final String? sequenceError;
 
@@ -36,6 +43,10 @@ class DemoState {
     this.sequenceRunning = false,
     this.currentStep = 0,
     this.stepLabel = '',
+    this.inPause = false,
+    this.stepSecondsLeft = 0,
+    this.totalSecondsLeft = 0,
+    this.totalDurationS = DemoController.defaultTotalDurationS,
     this.sequenceMessage,
     this.sequenceError,
     this.simActive = false,
@@ -48,10 +59,21 @@ class DemoState {
     this.simTurbidity = 78,
   });
 
+  double get progress {
+    if (!sequenceRunning) return 0;
+    if (totalDurationS <= 0) return (currentStep / 5).clamp(0.0, 1.0);
+    final elapsed = (totalDurationS - totalSecondsLeft).clamp(0, totalDurationS);
+    return (elapsed / totalDurationS).clamp(0.02, 1.0);
+  }
+
   DemoState copyWith({
     bool? sequenceRunning,
     int? currentStep,
     String? stepLabel,
+    bool? inPause,
+    int? stepSecondsLeft,
+    int? totalSecondsLeft,
+    int? totalDurationS,
     String? sequenceMessage,
     bool clearMessage = false,
     String? sequenceError,
@@ -69,6 +91,10 @@ class DemoState {
       sequenceRunning: sequenceRunning ?? this.sequenceRunning,
       currentStep: currentStep ?? this.currentStep,
       stepLabel: stepLabel ?? this.stepLabel,
+      inPause: inPause ?? this.inPause,
+      stepSecondsLeft: stepSecondsLeft ?? this.stepSecondsLeft,
+      totalSecondsLeft: totalSecondsLeft ?? this.totalSecondsLeft,
+      totalDurationS: totalDurationS ?? this.totalDurationS,
       sequenceMessage: clearMessage
           ? null
           : (sequenceMessage ?? this.sequenceMessage),
@@ -87,9 +113,17 @@ class DemoState {
 
 class DemoController extends Notifier<DemoState> {
   static const int defaultSimDurationS = 120;
+  // 12 + 2 + 8 + 12 + 2 + 12 + 2 + 10 = 60 seconds (exact 1 minute)
+  static const int defaultStageOnS = 12;
+  static const int defaultGasCheckS = 8;
+  static const int defaultStage5S = 10;
+  static const int defaultPauseS = 2;
+  static const int defaultTotalDurationS =
+      defaultStageOnS * 3 + defaultGasCheckS + defaultStage5S + defaultPauseS * 3;
 
   final Duration stageOnDuration;
   final Duration gasCheckDuration;
+  final Duration stage5Duration;
   final Duration interStagePause;
   final Duration simTickInterval;
 
@@ -98,11 +132,20 @@ class DemoController extends Notifier<DemoState> {
   Completer<void>? _sleepCompleter;
 
   DemoController({
-    this.stageOnDuration = const Duration(seconds: 3),
-    this.gasCheckDuration = const Duration(seconds: 2),
-    this.interStagePause = const Duration(seconds: 1),
+    this.stageOnDuration = const Duration(seconds: defaultStageOnS),
+    this.gasCheckDuration = const Duration(seconds: defaultGasCheckS),
+    this.stage5Duration = const Duration(seconds: defaultStage5S),
+    this.interStagePause = const Duration(seconds: defaultPauseS),
     this.simTickInterval = const Duration(seconds: 1),
   });
+
+  int get plannedTotalSeconds =>
+      ((stageOnDuration.inMilliseconds * 3 +
+                  gasCheckDuration.inMilliseconds +
+                  stage5Duration.inMilliseconds +
+                  interStagePause.inMilliseconds * 3) /
+              1000)
+          .ceil();
 
   @override
   DemoState build() {
@@ -123,12 +166,17 @@ class DemoController extends Notifier<DemoState> {
           stopSimulationDemo(reason: 'Stopped: real safety alarm active.');
         }
         if (state.sequenceRunning) {
-          unawaited(stopHardwareSequence(sendAllOff: false, reason: 'Stopped: real safety alarm active.'));
+          unawaited(
+            stopHardwareSequence(
+              sendAllOff: false,
+              reason: 'Stopped: real safety alarm active.',
+            ),
+          );
         }
       }
     });
 
-    return const DemoState();
+    return DemoState(totalDurationS: plannedTotalSeconds);
   }
 
   bool _hasCriticalAlarm(DeviceSnapshot snap) {
@@ -151,16 +199,40 @@ class DemoController extends Notifier<DemoState> {
     }
   }
 
-  Future<bool> _delayOrCancel(Duration duration, int gen) async {
+  Future<bool> _delayWithCountdown(Duration duration, int gen) async {
     if (!ref.mounted || gen != _seqGen) return false;
-    final completer = Completer<void>();
-    _sleepCompleter = completer;
-    final timer = Timer(duration, () {
-      if (!completer.isCompleted) completer.complete();
-    });
-    await completer.future;
-    timer.cancel();
-    if (identical(_sleepCompleter, completer)) _sleepCompleter = null;
+    if (duration < const Duration(seconds: 1)) {
+      final completer = Completer<void>();
+      _sleepCompleter = completer;
+      final timer = Timer(duration, () {
+        if (!completer.isCompleted) completer.complete();
+      });
+      await completer.future;
+      timer.cancel();
+      if (identical(_sleepCompleter, completer)) _sleepCompleter = null;
+      return ref.mounted && gen == _seqGen;
+    }
+
+    var remainingMs = duration.inMilliseconds;
+    while (remainingMs > 0 && ref.mounted && gen == _seqGen) {
+      final chunkMs = remainingMs >= 1000 ? 1000 : remainingMs;
+      final completer = Completer<void>();
+      _sleepCompleter = completer;
+      final timer = Timer(Duration(milliseconds: chunkMs), () {
+        if (!completer.isCompleted) completer.complete();
+      });
+      await completer.future;
+      timer.cancel();
+      if (identical(_sleepCompleter, completer)) _sleepCompleter = null;
+      if (!ref.mounted || gen != _seqGen) return false;
+      remainingMs -= chunkMs;
+      final stepLeft = (state.stepSecondsLeft - 1).clamp(0, 999);
+      final totalLeft = (state.totalSecondsLeft - 1).clamp(0, 999);
+      state = state.copyWith(
+        stepSecondsLeft: stepLeft,
+        totalSecondsLeft: totalLeft,
+      );
+    }
     return ref.mounted && gen == _seqGen;
   }
 
@@ -185,7 +257,8 @@ class DemoController extends Notifier<DemoState> {
     }
     if (_hasCriticalAlarm(snap)) {
       state = state.copyWith(
-        sequenceError: 'Cannot start demo while emergency or safety alarm is active.',
+        sequenceError:
+            'Cannot start demo while emergency or safety alarm is active.',
         clearMessage: true,
       );
       return;
@@ -193,10 +266,15 @@ class DemoController extends Notifier<DemoState> {
 
     final gen = ++_seqGen;
     final repo = ref.read(deviceRepositoryProvider);
+    final totalS = plannedTotalSeconds;
     state = state.copyWith(
       sequenceRunning: true,
       currentStep: 0,
-      stepLabel: 'Starting safe 5-stage sequence...',
+      inPause: false,
+      stepLabel: 'Starting 1-minute safe sequence...',
+      stepSecondsLeft: 0,
+      totalDurationS: totalS,
+      totalSecondsLeft: totalS,
       clearError: true,
       clearMessage: true,
     );
@@ -205,11 +283,18 @@ class DemoController extends Notifier<DemoState> {
       required int step,
       required String label,
       required int stage,
+      required Duration onDuration,
       int? speed,
       bool pauseAfter = true,
     }) async {
       if (!ref.mounted || gen != _seqGen) return false;
-      state = state.copyWith(currentStep: step, stepLabel: label);
+      final onSecs = (onDuration.inMilliseconds / 1000).ceil();
+      state = state.copyWith(
+        currentStep: step,
+        inPause: false,
+        stepLabel: label,
+        stepSecondsLeft: onSecs,
+      );
       final onAck = await repo.sendCommand(
         ProtocolActions.stageSet,
         params: {
@@ -224,13 +309,16 @@ class DemoController extends Notifier<DemoState> {
         state = state.copyWith(
           sequenceRunning: false,
           currentStep: 0,
+          inPause: false,
           stepLabel: '',
+          stepSecondsLeft: 0,
+          totalSecondsLeft: 0,
           sequenceError: 'Stage $stage failed: $msg',
         );
         await repo.sendCommand(ProtocolActions.allOff);
         return false;
       }
-      final keptRunning = await _delayOrCancel(stageOnDuration, gen);
+      final keptRunning = await _delayWithCountdown(onDuration, gen);
       if (!keptRunning) return false;
 
       final offAck = await repo.sendCommand(
@@ -242,7 +330,13 @@ class DemoController extends Notifier<DemoState> {
         await repo.sendCommand(ProtocolActions.allOff);
       }
       if (pauseAfter) {
-        return _delayOrCancel(interStagePause, gen);
+        final pauseSecs = (interStagePause.inMilliseconds / 1000).ceil();
+        state = state.copyWith(
+          inPause: true,
+          stepLabel: 'Safety pause before next stage...',
+          stepSecondsLeft: pauseSecs,
+        );
+        return _delayWithCountdown(interStagePause, gen);
       }
       return true;
     }
@@ -252,6 +346,7 @@ class DemoController extends Notifier<DemoState> {
       step: 1,
       label: 'Stage 1/5: Mixing Motor (40% PWM)',
       stage: 1,
+      onDuration: stageOnDuration,
       speed: 40,
     )) {
       return;
@@ -266,16 +361,20 @@ class DemoController extends Notifier<DemoState> {
         : (latestGas.isFault
               ? 'sensor fault'
               : 'raw ${latestGas.raw ?? '--'}');
+    final gasSecs = (gasCheckDuration.inMilliseconds / 1000).ceil();
     state = state.copyWith(
       currentStep: 2,
+      inPause: false,
       stepLabel: 'Stage 2/5: MQ-2 Gas Check ($gasNote)',
+      stepSecondsLeft: gasSecs,
     );
-    if (!await _delayOrCancel(gasCheckDuration, gen)) return;
+    if (!await _delayWithCountdown(gasCheckDuration, gen)) return;
 
     if (!await runStageSwitch(
       step: 3,
       label: 'Stage 3/5: Water Pump (Relay Ch.1)',
       stage: 3,
+      onDuration: stageOnDuration,
     )) {
       return;
     }
@@ -284,6 +383,7 @@ class DemoController extends Notifier<DemoState> {
       step: 4,
       label: 'Stage 4/5: Bioplastic Motor (40% PWM)',
       stage: 4,
+      onDuration: stageOnDuration,
       speed: 40,
     )) {
       return;
@@ -293,6 +393,7 @@ class DemoController extends Notifier<DemoState> {
       step: 5,
       label: 'Stage 5/5: Heat-Sim LED (Relay Ch.2)',
       stage: 5,
+      onDuration: stage5Duration,
       pauseAfter: false,
     )) {
       return;
@@ -304,8 +405,12 @@ class DemoController extends Notifier<DemoState> {
     state = state.copyWith(
       sequenceRunning: false,
       currentStep: 0,
+      inPause: false,
       stepLabel: '',
-      sequenceMessage: '5-stage demo finished. All outputs set to OFF.',
+      stepSecondsLeft: 0,
+      totalSecondsLeft: 0,
+      sequenceMessage:
+          '1-minute 5-stage demo finished. All outputs set to OFF.',
       clearError: true,
     );
   }
@@ -320,13 +425,18 @@ class DemoController extends Notifier<DemoState> {
       state = state.copyWith(
         sequenceRunning: false,
         currentStep: 0,
+        inPause: false,
         stepLabel: '',
+        stepSecondsLeft: 0,
+        totalSecondsLeft: 0,
         sequenceMessage: reason,
         clearError: true,
       );
     }
     if (sendAllOff) {
-      await ref.read(deviceRepositoryProvider).sendCommand(ProtocolActions.allOff);
+      await ref
+          .read(deviceRepositoryProvider)
+          .sendCommand(ProtocolActions.allOff);
     }
   }
 
@@ -335,13 +445,13 @@ class DemoController extends Notifier<DemoState> {
         ref.read(deviceSnapshotProvider).value ?? const DeviceSnapshot();
     if (_hasCriticalAlarm(snap)) {
       state = state.copyWith(
-        sequenceError: 'Cannot start simulation while a real safety alarm is active.',
+        sequenceError:
+            'Cannot start simulation while a real safety alarm is active.',
       );
       return;
     }
     _simTimer?.cancel();
     final now = DateTime.now();
-    // Seed 20 smooth prior points so charts look immediately meaningful.
     final seeded = <TelemetrySample>[];
     for (var i = 19; i >= 0; i--) {
       seeded.add(
@@ -372,7 +482,9 @@ class DemoController extends Notifier<DemoState> {
       }
       final nextLeft = state.simSecondsLeft - 1;
       if (nextLeft <= 0) {
-        stopSimulationDemo(reason: 'Sensor simulation auto-stopped after demo timer.');
+        stopSimulationDemo(
+          reason: 'Sensor simulation auto-stopped after demo timer.',
+        );
         return;
       }
       final nextTick = state.simTick + 1;
@@ -405,13 +517,12 @@ class DemoController extends Notifier<DemoState> {
   }
 
   TelemetrySample _sampleForTick(int tick, DateTime ts) {
-    // Smooth periodic exhibition curves clearly illustrating normal -> rise -> recover.
     final phase = (tick % 40) / 40.0 * math.pi * 2;
     final wave = (1 - math.cos(phase)) / 2; // 0..1..0
     final gasRaw = 340.0 + wave * 1650.0; // 340 .. 1990 ADC
     final tempC = 28.0 + wave * 19.0; // 28.0 .. 47.0 °C
     final humidity = 48.0 + wave * 14.0; // 48 .. 62 %
-    final turbidity = 78.0 - wave * 62.0; // 78 .. 16 NTU (simulates filtration drop)
+    final turbidity = 78.0 - wave * 62.0; // 78 .. 16 NTU
     return TelemetrySample(
       seq: tick,
       timestamp: ts,

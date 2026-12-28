@@ -881,3 +881,79 @@ test('SET_OLED_IMAGE and IMAGE display mode are rejected after removal', async (
     validDisplay({ mode: 'AUTO', hasImage: true, imageHash: validHash })
   ));
 });
+
+test('RUN_DIAG command and device /diag node enforce roles and schema', async () => {
+  const opDb = ctxDb(UID_OP1);
+  const adminDb = ctxDb(UID_ADMIN);
+  const viewerDb = ctxDb(UID_VIEWER);
+  const devDb = ctxDb(UID_DEV_A);
+  const base = `/devices/${DEV_A}`;
+
+  // Operator & admin can send RUN_DIAG (with or without chirpBuzzer param)
+  await assertSucceeds(set(
+    ref(opDb, `${base}/commands/c1766500000040-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000040-ab12cd34',
+      action: 'RUN_DIAG',
+      params: { chirpBuzzer: true },
+    })
+  ));
+  await assertSucceeds(set(
+    ref(adminDb, `${base}/commands/c1766500000041-ab12cd34`),
+    {
+      commandId: 'c1766500000041-ab12cd34',
+      deviceId: DEV_A,
+      sender: UID_ADMIN,
+      source: 'cloud',
+      action: 'RUN_DIAG',
+      createdAt: serverTimestamp(),
+      ttlMs: 15000,
+      priority: 0,
+    }
+  ));
+
+  // Viewer cannot send RUN_DIAG
+  await assertFails(set(
+    ref(viewerDb, `${base}/commands/c1766500000042-ab12cd34`),
+    validCommand({
+      commandId: 'c1766500000042-ab12cd34',
+      sender: UID_VIEWER,
+      senderRole: 'viewer',
+      action: 'RUN_DIAG',
+    })
+  ));
+
+  const validDiag = (overrides = {}) => Object.assign({
+    seq: 1,
+    ts: 1766500000000,
+    uptimeMs: 4200,
+    overall: 'WARN',
+    source: 'BOOT',
+    freeHeap: 145000,
+    resetReason: 'POWERON',
+    abnormalResets: 0,
+    buzzerChirped: false,
+    checks: {
+      oled: { status: 'PASS', detail: 'SH1106 0x3C OK' },
+      dht11: { status: 'PASS', detail: '31.0C 58%' },
+      mq2: { status: 'WARN', detail: 'Warmup 56s raw=412' },
+      nvs: { status: 'PASS', detail: 'WiFi+Cloud+custom PIN OK' },
+      network: { status: 'PASS', detail: 'RSSI -61 NTP+Cloud OK' },
+      memory: { status: 'PASS', detail: 'heap 142KB, POWERON' },
+      buzzer: { status: 'PASS', detail: 'Ready (no chirp)' },
+    },
+  }, overrides);
+
+  // Device can write valid /diag; operator/viewer cannot
+  await assertSucceeds(set(ref(devDb, `${base}/diag`), validDiag()));
+  await assertFails(set(ref(opDb, `${base}/diag`), validDiag()));
+  await assertFails(set(ref(viewerDb, `${base}/diag`), validDiag()));
+  // Viewer can read /diag
+  await assertSucceeds(get(ref(viewerDb, `${base}/diag`)));
+  // Invalid overall / source / check status rejected
+  await assertFails(set(ref(devDb, `${base}/diag`), validDiag({ overall: 'UNKNOWN' })));
+  await assertFails(set(ref(devDb, `${base}/diag`), validDiag({ source: 'REMOTE' })));
+  await assertFails(set(ref(devDb, `${base}/diag`), validDiag({
+    checks: { oled: { status: 'BAD', detail: 'nope' } },
+  })));
+});

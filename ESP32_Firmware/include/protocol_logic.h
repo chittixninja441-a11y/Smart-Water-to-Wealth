@@ -261,6 +261,8 @@ struct CommandEffects {
   uint32_t silenceDurationS = 0;
   bool testBuzzer = false;
   BuzzerTestPattern testBuzzerPattern = BuzzerTestPattern::NONE;
+  bool runDiag = false;
+  bool diagChirpBuzzer = false;
   bool stateChanged = false;
 };
 
@@ -312,6 +314,55 @@ bool evaluateBootCrashLoop(BootCrashState& state, bool isAbnormalReset,
                            uint32_t windowS);
 void recordBootUptime(BootCrashState& state, uint32_t uptimeS);
 void clearBootCrashState(BootCrashState& state);
+
+// ---- Self-run diagnostics evaluator (pure, no hardware actuation) ----
+struct DiagInputs {
+  uint32_t seq = 0;
+  uint64_t ts = 0;
+  uint32_t uptimeMs = 0;
+  DiagSource source = DiagSource::BOOT;
+
+  bool oledProbeOk = false;
+  bool oledWasDetected = false;
+  OledDriver oledDriver = OledDriver::SH1106;
+  uint8_t oledAddress = 0;
+
+  bool dhtOk = false;
+  bool dhtFault = false;
+  float dhtTempC = 0.0f;
+  float dhtHumidity = 0.0f;
+
+  GasState gasState = GasState::WARMUP;
+  uint16_t gasRaw = 0;
+  float gasSensorVoltage = 0.0f;
+  int32_t gasThreshold = 1800;
+  uint32_t gasWarmupLeftS = 0;
+
+  bool nvsOk = true;
+  bool hasWifi = false;
+  bool hasCloud = false;
+  bool isDefaultPin = false;
+
+  ConnectionMode connectionMode = ConnectionMode::HYBRID;
+  bool wifiConnected = false;
+  bool apActive = false;
+  int32_t rssi = 0;
+  bool ntpSynced = false;
+  bool cloudOnline = false;
+  CloudState cloudState = CloudState::DISCONNECTED;
+
+  uint32_t freeHeap = 0;
+  const char* resetReason = "UNKNOWN";
+  uint32_t abnormalResets = 0;
+  bool safeMode = false;
+
+  bool buzzerChirped = false;
+  bool buzzerChirpBlocked = false;
+  bool buzzerSilenced = false;
+  uint32_t buzzerSilenceLeftS = 0;
+};
+
+DiagReport evaluateDiagnostics(const DiagInputs& in);
 
 // ---- Cloud link policy helpers (pure, host unit-tested) ----
 enum class HttpAuthErrorKind : uint8_t {

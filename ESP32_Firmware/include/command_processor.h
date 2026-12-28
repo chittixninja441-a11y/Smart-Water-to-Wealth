@@ -63,6 +63,8 @@ class CommandProcessor {
   bool popCloudAck(CommandAck& outAck);
 
   void setDeviceId(const char* deviceId) { core_.setDeviceId(deviceId); }
+  using DiagCallback = void (*)(bool chirpBuzzer, uint32_t nowMonoMs);
+  void setDiagCallback(DiagCallback cb) { onDiag_ = cb; }
   CommandCore& core() { return core_; }
 
  private:
@@ -85,6 +87,7 @@ class CommandProcessor {
   uint8_t staggerStep_ = 0;
   uint32_t staggerNextMs_ = 0;
   bool staggerInc_[4] = {false, false, false, false};  // s1, s3, s5, s4
+  DiagCallback onDiag_ = nullptr;
 };
 
 }  // namespace w2w

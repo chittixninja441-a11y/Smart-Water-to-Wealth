@@ -110,6 +110,43 @@ enum class CommandAction : uint8_t {
   SILENCE_BUZZER = 9,
   PING = 10,
   TEST_BUZZER = 11,
+  RUN_DIAG = 12,
+};
+
+enum class DiagStatus : uint8_t {
+  PASS = 0,
+  WARN = 1,
+  FAIL = 2,
+};
+
+enum class DiagSource : uint8_t {
+  BOOT = 0,
+  COMMAND = 1,
+  SERIAL_CLI = 2,
+};
+
+struct DiagCheckItem {
+  DiagStatus status = DiagStatus::WARN;
+  char detail[48] = "Not run yet";
+};
+
+struct DiagReport {
+  uint32_t seq = 0;
+  uint64_t ts = 0;
+  uint32_t uptimeMs = 0;
+  DiagStatus overall = DiagStatus::WARN;
+  DiagSource source = DiagSource::BOOT;
+  uint32_t freeHeap = 0;
+  char resetReason[16] = "UNKNOWN";
+  uint32_t abnormalResets = 0;
+  bool buzzerChirped = false;
+  DiagCheckItem oled;
+  DiagCheckItem dht11;
+  DiagCheckItem mq2;
+  DiagCheckItem nvs;
+  DiagCheckItem network;
+  DiagCheckItem memory;
+  DiagCheckItem buzzer;
 };
 
 enum class BuzzerTestPattern : uint8_t {
@@ -344,6 +381,8 @@ struct CommandInput {
   bool hasBuzzerTestPattern = false;
   bool buzzerTestStop = false;
   BuzzerTestPattern buzzerTestPattern = BuzzerTestPattern::NONE;
+  bool hasChirpBuzzer = false;
+  bool chirpBuzzer = false;
 };
 
 struct CommandAck {
@@ -375,6 +414,7 @@ struct TelemetrySnapshot {
   EmergencyState emergency;
   AlertRecord alerts[static_cast<size_t>(AlertType::COUNT)];
   HeartbeatData heartbeat;
+  DiagReport diag;
   bool safeMode = false;
   bool ntpSynced = false;
   bool buzzerSilenced = false;
@@ -522,9 +562,28 @@ inline const char* toString(CommandAction a) {
     case CommandAction::SILENCE_BUZZER: return "SILENCE_BUZZER";
     case CommandAction::PING: return "PING";
     case CommandAction::TEST_BUZZER: return "TEST_BUZZER";
+    case CommandAction::RUN_DIAG: return "RUN_DIAG";
     case CommandAction::INVALID: return "INVALID";
   }
   return "INVALID";
+}
+
+inline const char* toString(DiagStatus s) {
+  switch (s) {
+    case DiagStatus::PASS: return "PASS";
+    case DiagStatus::WARN: return "WARN";
+    case DiagStatus::FAIL: return "FAIL";
+  }
+  return "WARN";
+}
+
+inline const char* toString(DiagSource s) {
+  switch (s) {
+    case DiagSource::BOOT: return "BOOT";
+    case DiagSource::COMMAND: return "COMMAND";
+    case DiagSource::SERIAL_CLI: return "SERIAL";
+  }
+  return "BOOT";
 }
 
 inline const char* toString(BuzzerTestPattern p) {
@@ -589,6 +648,7 @@ inline CommandAction parseCommandAction(const char* s) {
   if (eq(s, "SILENCE_BUZZER")) return CommandAction::SILENCE_BUZZER;
   if (eq(s, "PING")) return CommandAction::PING;
   if (eq(s, "TEST_BUZZER")) return CommandAction::TEST_BUZZER;
+  if (eq(s, "RUN_DIAG")) return CommandAction::RUN_DIAG;
   return CommandAction::INVALID;
 }
 

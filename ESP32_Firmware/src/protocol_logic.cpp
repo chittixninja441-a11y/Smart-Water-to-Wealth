@@ -954,6 +954,23 @@ CommandExecResult CommandCore::process(const CommandInput& cmd,
     return out;
   }
 
+  if (cmd.action == CommandAction::RUN_DIAG) {
+    const bool authorized = cmd.fromLocal || strEq(cmd.senderRole, "admin") ||
+                            strEq(cmd.senderRole, "operator");
+    if (!authorized) {
+      return reject(CommandStatus::REJECTED, CommandError::UNAUTHORIZED,
+                    "admin or operator role required for diagnostics");
+    }
+    fx.runDiag = true;
+    fx.diagChirpBuzzer = cmd.hasChirpBuzzer && cmd.chirpBuzzer;
+    ack.status = CommandStatus::EXECUTED;
+    ack.error = CommandError::NONE;
+    copyStr(ack.result, sizeof(ack.result),
+            fx.diagChirpBuzzer ? "diagnostics started (50ms chirp requested)"
+                               : "diagnostics started (no motor/relay action)");
+    return out;
+  }
+
   if (cmd.action == CommandAction::EMERGENCY_RESET) {
     CommandError err = safety.resetEmergency(
         cmd.confirm, gasAlarmActive, tempAlarmActive, cmd.sender,
@@ -1440,6 +1457,195 @@ uint32_t CloudRetryPolicy::nextRetryDelayMs(uint32_t randPermille) const {
   // Add 0..25% jitter (base=12000 -> 12000..15000 ms).
   const uint32_t jitter = (base * clampedPermille) / 4000u;
   return base + jitter;
+}
+
+DiagReport evaluateDiagnostics(const DiagInputs& in) {
+  DiagReport r;
+  r.seq = in.seq;
+  r.ts = in.ts;
+  r.uptimeMs = in.uptimeMs;
+  r.source = in.source;
+  r.freeHeap = in.freeHeap;
+  copyStr(r.resetReason, sizeof(r.resetReason),
+          in.resetReason ? in.resetReason : "UNKNOWN");
+  r.abnormalResets = in.abnormalResets;
+  r.buzzerChirped = in.buzzerChirped;
+
+  // 1. OLED Display
+  if (in.oledProbeOk) {
+    r.oled.status = DiagStatus::PASS;
+    snprintf(r.oled.detail, sizeof(r.oled.detail), "%s 0x%02X OK",
+             toString(in.oledDriver), in.oledAddress);
+  } else if (in.oledWasDetected) {
+    r.oled.status = DiagStatus::WARN;
+    snprintf(r.oled.detail, sizeof(r.oled.detail), "I2C lost (%s 0x%02X)",
+             toString(in.oledDriver), in.oledAddress);
+  } else {
+    r.oled.status = DiagStatus::WARN;
+    copyStr(r.oled.detail, sizeof(r.oled.detail),
+            "Not found (check SDA21/SCL22)");
+  }
+
+  // 2. DHT11
+  if (in.dhtFault) {
+    r.dht11.status = DiagStatus::FAIL;
+    copyStr(r.dht11.detail, sizeof(r.dht11.detail),
+            "3+ NaN (check GPIO4/wiring)");
+  } else if (in.dhtOk) {
+    r.dht11.status = DiagStatus::PASS;
+    snprintf(r.dht11.detail, sizeof(r.dht11.detail), "%.1fC %.0f%%",
+             in.dhtTempC, in.dhtHumidity);
+  } else if (in.uptimeMs < 4000u) {
+    r.dht11.status = DiagStatus::WARN;
+    copyStr(r.dht11.detail, sizeof(r.dht11.detail), "Waiting first read");
+  } else {
+    r.dht11.status = DiagStatus::WARN;
+    copyStr(r.dht11.detail, sizeof(r.dht11.detail),
+            "No valid read yet (GPIO4)");
+  }
+
+  // 3. MQ-2
+  if (in.gasState == GasState::FAULT) {
+    r.mq2.status = DiagStatus::FAIL;
+    snprintf(r.mq2.detail, sizeof(r.mq2.detail), "Stuck raw=%u (%.2fV)",
+             in.gasRaw, in.gasSensorVoltage);
+  } else if (in.gasState == GasState::WARMUP) {
+    r.mq2.status = DiagStatus::WARN;
+    snprintf(r.mq2.detail, sizeof(r.mq2.detail), "Warmup %lus raw=%u",
+             static_cast<unsigned long>(in.gasWarmupLeftS), in.gasRaw);
+  } else if (in.gasState == GasState::ALARM) {
+    r.mq2.status = DiagStatus::WARN;
+    snprintf(r.mq2.detail, sizeof(r.mq2.detail), "ALARM raw=%u >= %ld",
+             in.gasRaw, static_cast<long>(in.gasThreshold));
+  } else if (in.gasRaw <= 10u) {
+    r.mq2.status = DiagStatus::WARN;
+    snprintf(r.mq2.detail, sizeof(r.mq2.detail), "Very low raw=%u (check 5V)",
+             in.gasRaw);
+  } else {
+    r.mq2.status = DiagStatus::PASS;
+    snprintf(r.mq2.detail, sizeof(r.mq2.detail), "raw=%u (%.2fV)",
+             in.gasRaw, in.gasSensorVoltage);
+  }
+
+  // 4. Config / NVS
+  if (!in.nvsOk) {
+    r.nvs.status = DiagStatus::FAIL;
+    copyStr(r.nvs.detail, sizeof(r.nvs.detail), "NVS open failed");
+  } else if (!in.hasWifi && !in.hasCloud) {
+    r.nvs.status = DiagStatus::WARN;
+    copyStr(r.nvs.detail, sizeof(r.nvs.detail), "No WiFi/Cloud saved");
+  } else if (in.isDefaultPin) {
+    r.nvs.status = DiagStatus::WARN;
+    copyStr(r.nvs.detail, sizeof(r.nvs.detail), "Default PIN (change it)");
+  } else if (!in.hasWifi) {
+    r.nvs.status = DiagStatus::WARN;
+    copyStr(r.nvs.detail, sizeof(r.nvs.detail), "WiFi not saved");
+  } else if (!in.hasCloud) {
+    r.nvs.status = DiagStatus::WARN;
+    copyStr(r.nvs.detail, sizeof(r.nvs.detail), "Cloud not saved (LAN ok)");
+  } else {
+    r.nvs.status = DiagStatus::PASS;
+    copyStr(r.nvs.detail, sizeof(r.nvs.detail), "WiFi+Cloud+custom PIN OK");
+  }
+
+  // 5. Network & Cloud
+  if (in.connectionMode == ConnectionMode::LOCAL) {
+    if (in.apActive || in.wifiConnected) {
+      r.network.status = DiagStatus::PASS;
+      snprintf(r.network.detail, sizeof(r.network.detail),
+               "LOCAL mode (%s)", in.wifiConnected ? "WiFi" : "SoftAP");
+    } else {
+      r.network.status = DiagStatus::FAIL;
+      copyStr(r.network.detail, sizeof(r.network.detail), "No AP or WiFi link");
+    }
+  } else {
+    if (!in.wifiConnected) {
+      if (in.apActive) {
+        r.network.status = DiagStatus::WARN;
+        copyStr(r.network.detail, sizeof(r.network.detail),
+                "STA down, SoftAP active");
+      } else {
+        r.network.status = DiagStatus::FAIL;
+        copyStr(r.network.detail, sizeof(r.network.detail),
+                "WiFi & SoftAP down");
+      }
+    } else if (in.rssi <= -80) {
+      r.network.status = DiagStatus::WARN;
+      snprintf(r.network.detail, sizeof(r.network.detail),
+               "Weak WiFi (%ld dBm)", static_cast<long>(in.rssi));
+    } else if (!in.ntpSynced) {
+      r.network.status = DiagStatus::WARN;
+      snprintf(r.network.detail, sizeof(r.network.detail),
+               "RSSI %ld, NTP pending", static_cast<long>(in.rssi));
+    } else if (!in.cloudOnline) {
+      r.network.status = DiagStatus::WARN;
+      snprintf(r.network.detail, sizeof(r.network.detail),
+               "RSSI %ld, Cloud %s", static_cast<long>(in.rssi),
+               toString(in.cloudState));
+    } else {
+      r.network.status = DiagStatus::PASS;
+      snprintf(r.network.detail, sizeof(r.network.detail),
+               "RSSI %ld NTP+Cloud OK", static_cast<long>(in.rssi));
+    }
+  }
+
+  // 6. Memory & Stability
+  const uint32_t heapKb = in.freeHeap / 1024u;
+  if (in.freeHeap < 30000u) {
+    r.memory.status = DiagStatus::FAIL;
+    snprintf(r.memory.detail, sizeof(r.memory.detail), "Low heap %luKB",
+             static_cast<unsigned long>(heapKb));
+  } else if (in.safeMode) {
+    r.memory.status = DiagStatus::FAIL;
+    snprintf(r.memory.detail, sizeof(r.memory.detail), "SAFE_MODE (%lu resets)",
+             static_cast<unsigned long>(in.abnormalResets));
+  } else if (in.abnormalResets > 0) {
+    r.memory.status = DiagStatus::WARN;
+    snprintf(r.memory.detail, sizeof(r.memory.detail), "heap %luKB, %s x%lu",
+             static_cast<unsigned long>(heapKb), r.resetReason,
+             static_cast<unsigned long>(in.abnormalResets));
+  } else if (in.freeHeap < 50000u) {
+    r.memory.status = DiagStatus::WARN;
+    snprintf(r.memory.detail, sizeof(r.memory.detail), "Heap tight %luKB, %s",
+             static_cast<unsigned long>(heapKb), r.resetReason);
+  } else {
+    r.memory.status = DiagStatus::PASS;
+    snprintf(r.memory.detail, sizeof(r.memory.detail), "heap %luKB, %s",
+             static_cast<unsigned long>(heapKb), r.resetReason);
+  }
+
+  // 7. Buzzer
+  if (in.buzzerChirped) {
+    r.buzzer.status = DiagStatus::PASS;
+    copyStr(r.buzzer.detail, sizeof(r.buzzer.detail),
+            "50ms chirp sent (GPIO23)");
+  } else if (in.buzzerChirpBlocked) {
+    r.buzzer.status = DiagStatus::WARN;
+    copyStr(r.buzzer.detail, sizeof(r.buzzer.detail),
+            "Chirp skipped (alarm/safe)");
+  } else if (in.buzzerSilenced) {
+    r.buzzer.status = DiagStatus::WARN;
+    snprintf(r.buzzer.detail, sizeof(r.buzzer.detail), "Muted (%lus left)",
+             static_cast<unsigned long>(in.buzzerSilenceLeftS));
+  } else {
+    r.buzzer.status = DiagStatus::PASS;
+    copyStr(r.buzzer.detail, sizeof(r.buzzer.detail), "Ready (no chirp)");
+  }
+
+  // Overall rollup
+  DiagStatus all[] = {r.oled.status, r.dht11.status, r.mq2.status, r.nvs.status,
+                      r.network.status, r.memory.status, r.buzzer.status};
+  r.overall = DiagStatus::PASS;
+  for (DiagStatus st : all) {
+    if (st == DiagStatus::FAIL) {
+      r.overall = DiagStatus::FAIL;
+      break;
+    }
+    if (st == DiagStatus::WARN) {
+      r.overall = DiagStatus::WARN;
+    }
+  }
+  return r;
 }
 
 }  // namespace w2w

@@ -11,6 +11,7 @@ import '../../domain/models/desired_state.dart';
 import '../../domain/models/device_command.dart';
 import '../../domain/models/device_settings.dart';
 import '../../domain/models/device_snapshot.dart';
+import '../../domain/models/diag_report.dart';
 import '../../domain/models/display_state.dart';
 import '../../domain/models/emergency_state.dart';
 import '../../domain/models/heartbeat.dart';
@@ -319,6 +320,12 @@ class CloudDeviceRepository implements DeviceRepository {
       _snapshot = _snapshot.copyWith(
         display: DisplayState.fromJson(_readChildMap(_rawRoot, 'display')),
       );
+    }
+    if (rebuildAll || affectedKeys.contains('diag')) {
+      final diagMap = _readChildMap(_rawRoot, 'diag');
+      if (diagMap.isNotEmpty) {
+        _snapshot = _snapshot.copyWith(diag: DiagReport.fromJson(diagMap));
+      }
     }
     if (rebuildAll || affectedKeys.contains('emergency')) {
       _snapshot = _snapshot.copyWith(

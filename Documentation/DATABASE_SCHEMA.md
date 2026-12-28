@@ -27,6 +27,7 @@ Firebase Realtime Database (RTDB) security rules. Change it first, then change c
     alerts/log/{slot}             device-written ring buffer, slot = "a00".."a49"
     settings/                     device-written APPLIED settings (change via SET_SETTINGS command)
     display/                      device-written APPLIED OLED state (change via SET_DISPLAY command)
+    diag/                         device-written Self-Run Diagnostics report (boot, RUN_DIAG, Serial `diag`)
     heartbeat/                    device-written liveness
     emergency/                    device-written emergency latch state
 ```
@@ -125,6 +126,7 @@ Command ID format: `c<epochMs>-<8 lowercase hex>` (regex `^c[0-9]{10,14}-[0-9a-f
 | `SET_DISPLAY` | `mode`, `text`, `durationS` (§2.9) | `"Restore College Logo"` sends `mode: "LOGO"`, `durationS: 0` |
 | `SILENCE_BUZZER` | `durationS` 0 or 10..300 | silences audible alarm only (0 = unmute); alarm state/shutdown remain |
 | `TEST_BUZZER` | `pattern`: `GAS` \| `TEMP` \| `EMERGENCY` \| `STOP` | admin/operator only; previews existing buzzer pattern for 5 s (`STOP` cancels). Sounds even when muted without changing mute timer; never changes motors, relays, thresholds, alarm state, or emergency latch. Real alarms override and reject tests. |
+| `RUN_DIAG` | `chirpBuzzer` bool (optional, default `false`) | non-moving Self-Run Diagnostics check (OLED, DHT11, MQ-2, NVS, network, memory, buzzer); updates `/diag`. Motors and pump never start. Safe even during `SAFE_MODE` (50 ms buzzer chirp skipped during real alarms or `SAFE_MODE`). |
 | `PING` | – | returns `OK` (connectivity test) |
 
 ### 2.7 `acknowledgements/{commandId}`
@@ -189,6 +191,31 @@ Types: `GAS_HIGH`, `TEMP_HIGH`, `GAS_SENSOR_FAULT`, `DHT_FAULT`, `EMERGENCY_STOP
 ```
 App-side alerts (not in DB): `DEVICE_OFFLINE`, `COMMAND_TIMEOUT` (no ack within ttlMs).
 
+### 2.13 `diag` (Self-Run Diagnostics)
+Device-written non-moving health report published ~4 s after boot, on `RUN_DIAG` command, or on Serial `diag`. Never starts motors or relays.
+```json
+{
+  "seq": 1,
+  "ts": 1766500000000,
+  "uptimeMs": 4200,
+  "overall": "PASS|WARN|FAIL",
+  "source": "BOOT|COMMAND|SERIAL",
+  "freeHeap": 145000,
+  "resetReason": "POWERON",
+  "abnormalResets": 0,
+  "buzzerChirped": false,
+  "checks": {
+    "oled":    { "status": "PASS|WARN|FAIL", "detail": "SH1106 0x3C OK" },
+    "dht11":   { "status": "PASS|WARN|FAIL", "detail": "31.0C 58%" },
+    "mq2":     { "status": "PASS|WARN|FAIL", "detail": "raw=812 (1.31V)" },
+    "nvs":     { "status": "PASS|WARN|FAIL", "detail": "WiFi+Cloud+custom PIN OK" },
+    "network": { "status": "PASS|WARN|FAIL", "detail": "RSSI -61 NTP+Cloud OK" },
+    "memory":  { "status": "PASS|WARN|FAIL", "detail": "heap 142KB, POWERON" },
+    "buzzer":  { "status": "PASS|WARN|FAIL", "detail": "Ready (no chirp)" }
+  }
+}
+```
+
 ---
 
 ## 3. Device processing rules (cloud & local share ONE `CommandProcessor`)
@@ -247,7 +274,7 @@ counter) and retries once.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/info` (unsigned) | – | deviceId, fw, name, paired count, mode |
-| GET | `/api/status` | – | `{telemetry, reportedState, settings, display, emergency, alerts:[...], alertLog:[...], heartbeat}` same shapes as §2 (`alertLog`: newest-first ring, up to 20 transitions) |
+| GET | `/api/status` | – | `{telemetry, reportedState, settings, display, diag, emergency, alerts:[...], alertLog:[...], heartbeat}` same shapes as §2 (`alertLog`: newest-first ring, up to 20 transitions) |
 | POST | `/api/command` | `{commandId, action, params, ttlMs}` | the acknowledgement object (§2.7) |
 | POST | `/api/wifi` | `{ssid, password}` | `{ok, rebootRequired:true}` (applied after `POST /api/reboot`) |
 | POST | `/api/cloud` | `{apiKey, databaseUrl, email, password, deviceId}` | `{ok}` (stored in NVS; password never returned) |

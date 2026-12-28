@@ -105,6 +105,7 @@ void main() {
           () => DemoController(
             stageOnDuration: const Duration(milliseconds: 10),
             gasCheckDuration: const Duration(milliseconds: 10),
+            stage5Duration: const Duration(milliseconds: 10),
             interStagePause: const Duration(milliseconds: 5),
             simTickInterval: const Duration(milliseconds: 10),
           ),
@@ -187,7 +188,12 @@ void main() {
     expect(container.read(demoControllerProvider).simActive, isFalse);
   });
 
-  testWidgets('DemoModeCard and simulation banner fit 360x640 with zero overflow', (
+  test('Default 5-stage demo timing totals exactly 60 seconds (1 minute)', () {
+    final ctrl = DemoController();
+    expect(ctrl.plannedTotalSeconds, 60);
+  });
+
+  testWidgets('DemoModeCard, SensorSimulationCard and simulation banner fit 360x640 with zero overflow', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -219,6 +225,8 @@ void main() {
               child: Column(
                 children: [
                   DemoModeCard(),
+                  SizedBox(height: 10),
+                  SensorSimulationCard(),
                   SizedBox(height: 500, child: LiveMonitoringScreen()),
                 ],
               ),

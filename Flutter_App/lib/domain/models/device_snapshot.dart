@@ -4,6 +4,7 @@ import 'connection_status.dart';
 import 'desired_state.dart';
 import 'device_command.dart';
 import 'device_settings.dart';
+import 'diag_report.dart';
 import 'display_state.dart';
 import 'emergency_state.dart';
 import 'heartbeat.dart';
@@ -19,6 +20,7 @@ class DeviceSnapshot {
   final DesiredState desiredState;
   final DeviceSettings settings;
   final DisplayState display;
+  final DiagReport? diag;
   final Heartbeat? heartbeat;
   final EmergencyState emergency;
   final List<AlertItem> activeAlerts;
@@ -37,6 +39,7 @@ class DeviceSnapshot {
     this.desiredState = const DesiredState(),
     this.settings = const DeviceSettings(),
     this.display = const DisplayState(),
+    this.diag,
     this.heartbeat,
     this.emergency = const EmergencyState(),
     this.activeAlerts = const [],
@@ -94,6 +97,7 @@ class DeviceSnapshot {
     DesiredState? desiredState,
     DeviceSettings? settings,
     DisplayState? display,
+    DiagReport? diag,
     Heartbeat? heartbeat,
     EmergencyState? emergency,
     List<AlertItem>? activeAlerts,
@@ -113,6 +117,7 @@ class DeviceSnapshot {
       desiredState: desiredState ?? this.desiredState,
       settings: settings ?? this.settings,
       display: display ?? this.display,
+      diag: diag ?? this.diag,
       heartbeat: heartbeat ?? this.heartbeat,
       emergency: emergency ?? this.emergency,
       activeAlerts: activeAlerts ?? this.activeAlerts,

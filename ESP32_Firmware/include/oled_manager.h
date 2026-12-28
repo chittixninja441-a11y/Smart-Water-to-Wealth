@@ -22,6 +22,8 @@ class OledManager {
   bool detected() const { return detected_; }
   uint8_t address() const { return address_; }
   OledDriver driver() const { return driver_; }
+  // Single non-intrusive I2C ACK probe for Self-Run Diagnostics.
+  bool probeNow();
 
  private:
   void recoverBus();

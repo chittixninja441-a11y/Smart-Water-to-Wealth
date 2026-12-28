@@ -172,6 +172,12 @@ void main() {
     addTearDown(repo.dispose);
 
     await _pumpControls(tester, repo: repo, role: UserRole.operator);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('buzzer_unmute_button')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
 
     // Unmute must be disabled when not muted.
     final unmute = tester.widget<FilledButton>(
@@ -186,6 +192,7 @@ void main() {
       ('buzzer_test_emergency_button', 'EMERGENCY'),
       ('buzzer_test_stop_button', 'STOP'),
     ]) {
+      await tester.ensureVisible(find.byKey(Key(entry.$1)));
       await tester.tap(find.byKey(Key(entry.$1)));
       await tester.pump();
       expect(repo.sent.last.$1, ProtocolActions.testBuzzer);
@@ -200,6 +207,12 @@ void main() {
     addTearDown(repo.dispose);
 
     await _pumpControls(tester, repo: repo, role: UserRole.admin);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('buzzer_unmute_button')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
 
     expect(find.text('Muted: 24s left'), findsOneWidget);
     expect(find.text('Testing: GAS'), findsOneWidget);
@@ -215,6 +228,7 @@ void main() {
     );
     expect(testGas.onPressed, isNotNull);
 
+    await tester.ensureVisible(find.byKey(const Key('buzzer_unmute_button')));
     await tester.tap(find.byKey(const Key('buzzer_unmute_button')));
     await tester.pump();
     expect(repo.sent.last.$1, ProtocolActions.silenceBuzzer);
@@ -228,6 +242,12 @@ void main() {
     addTearDown(alarmRepo.dispose);
 
     await _pumpControls(tester, repo: alarmRepo, role: UserRole.operator);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('buzzer_test_gas_button')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(
       tester
           .widget<FilledButton>(find.byKey(const Key('buzzer_test_gas_button')))
@@ -242,6 +262,12 @@ void main() {
     final viewerRepo = _RecordingRepo(_snapWithBuzzer());
     addTearDown(viewerRepo.dispose);
     await _pumpControls(tester, repo: viewerRepo, role: UserRole.viewer);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('buzzer_test_gas_button')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(
       tester
           .widget<FilledButton>(find.byKey(const Key('buzzer_test_gas_button')))

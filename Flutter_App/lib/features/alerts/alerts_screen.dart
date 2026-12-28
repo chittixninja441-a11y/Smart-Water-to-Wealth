@@ -35,86 +35,109 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
         .where((a) => a.active && matches(a))
         .toList();
     final history = snap.alertLog.where(matches).toList();
+    final allActiveCount = snap.activeAlerts.where((a) => a.active).length;
+
+    const filters = [
+      ('ALL', 'All'),
+      ('CRITICAL', 'Crit'),
+      ('WARNING', 'Warn'),
+      ('INFO', 'Info'),
+    ];
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.spaceBetween,
+        // Single sleek horizontal bar: filters + compact actions
+        Row(
           children: [
-            Wrap(
-              spacing: 6,
-              children: ['ALL', 'CRITICAL', 'WARNING', 'INFO'].map((lvl) {
-                return ChoiceChip(
-                  label: Text(lvl),
-                  selected: _filter == lvl,
-                  onSelected: (_) => setState(() => _filter = lvl),
-                );
-              }).toList(),
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                if (role.canControl && snap.isLive)
-                  Builder(
-                    builder: (ctx) {
-                      final busy = ref
-                          .watch(inFlightCommandsProvider)
-                          .contains(ProtocolActions.silenceBuzzer);
-                      return OutlinedButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () => dispatchCommandWithFeedback(
-                                context,
-                                ref,
-                                action: ProtocolActions.silenceBuzzer,
-                                params: const {'durationS': 60},
-                              ),
-                        icon: busy
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.volume_off_rounded, size: 16),
-                        label: Text(busy ? 'Sending...' : 'Silence 60s'),
-                      );
-                    },
-                  ),
-                TextButton.icon(
-                  onPressed: repo.clearAcknowledgedAppAlerts,
-                  icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-                  label: const Text('Clear Acked'),
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final (key, label) in filters) ...[
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        label: Text(
+                          key == 'ALL' ? '$label ($allActiveCount)' : label,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: _filter == key,
+                        onSelected: (_) => setState(() => _filter = key),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
                 ),
-              ],
+              ),
+            ),
+            if (role.canControl && snap.isLive)
+              Builder(
+                builder: (ctx) {
+                  final busy = ref
+                      .watch(inFlightCommandsProvider)
+                      .contains(ProtocolActions.silenceBuzzer);
+                  return IconButton(
+                    tooltip: 'Silence buzzer 60s',
+                    onPressed: busy
+                        ? null
+                        : () => dispatchCommandWithFeedback(
+                            context,
+                            ref,
+                            action: ProtocolActions.silenceBuzzer,
+                            params: const {'durationS': 60},
+                          ),
+                    icon: busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.volume_off_rounded, size: 20),
+                  );
+                },
+              ),
+            IconButton(
+              tooltip: 'Clear acknowledged',
+              onPressed: repo.clearAcknowledgedAppAlerts,
+              icon: const Icon(Icons.cleaning_services_outlined, size: 20),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
 
         // Active alarms
         SectionHeader(
-          title: 'Active Alerts (${active.length})',
+          title: 'Active (${active.length})',
           icon: Icons.notifications_active_rounded,
           accent: active.isEmpty ? AppColors.running : AppColors.emergency,
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         if (active.isEmpty)
           const SectionCard(
-            child: Text(
-              'No active alerts matching the selected filter.',
-              style: TextStyle(color: AppColors.running),
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: AppColors.running, size: 18),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'All clear — no active alerts.',
+                    style: TextStyle(
+                      color: AppColors.running,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
             ),
           )
         else
           ...active.map(
             (alert) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.only(bottom: 8),
               child: _AlertCard(
                 alert: alert,
                 onAck: alert.isAppSide && !alert.acknowledged
@@ -124,22 +147,27 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
             ),
           ),
 
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
 
         // History log
         SectionHeader(
           title: 'Alert History (${history.length})',
-          subtitle: 'Bounded device ring buffer (last 50 entries)',
           icon: Icons.history_rounded,
           accent: AppColors.cyan,
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         if (history.isEmpty)
-          const SectionCard(child: Text('No historical alerts recorded yet.'))
+          const SectionCard(
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Text(
+              'No past alerts yet.',
+              style: TextStyle(fontSize: 12.5),
+            ),
+          )
         else
           ...history.map(
             (alert) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 6),
               child: _AlertCard(alert: alert),
             ),
           ),
@@ -161,76 +189,83 @@ class _AlertCard extends StatelessWidget {
         : (alert.isWarning ? AppColors.warning : AppColors.info);
 
     return SectionCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       borderColor: alert.active && !alert.acknowledged
-          ? color.withValues(alpha: 0.55)
+          ? color.withValues(alpha: 0.5)
           : null,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(
-            alert.isCritical
-                ? Icons.error_rounded
-                : (alert.isWarning
-                      ? Icons.warning_amber_rounded
-                      : Icons.info_outline_rounded),
-            color: color,
-            size: 20,
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(
+              alert.isCritical
+                  ? Icons.error_rounded
+                  : (alert.isWarning
+                        ? Icons.warning_amber_rounded
+                        : Icons.info_outline_rounded),
+              color: color,
+              size: 17,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
                   children: [
-                    Text(
-                      alertTypeTitle(alert.type),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
+                    Expanded(
+                      child: Text(
+                        alertTypeTitle(alert.type),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
-                    StatusPill(label: alert.level, color: color, compact: true),
-                    if (alert.isAppSide)
-                      const StatusPill(
-                        label: 'APP',
-                        color: AppColors.cyan,
-                        compact: true,
-                      ),
-                    if (alert.acknowledged)
-                      const StatusPill(
-                        label: 'ACKED',
-                        color: AppColors.darkTextMuted,
-                        compact: true,
-                      ),
+                    const SizedBox(width: 6),
+                    StatusPill(
+                      label: alert.level,
+                      color: color,
+                      compact: true,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                if (alert.active && alert.type.toUpperCase() == 'GAS_SENSOR_FAULT') ...[
+                const SizedBox(height: 2),
+                if (alert.active &&
+                    alert.type.toUpperCase() == 'GAS_SENSOR_FAULT') ...[
                   const Text(
                     'Sensor fault: gas protection NOT working',
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: AppColors.emergency,
                     ),
                   ),
-                  const SizedBox(height: 2),
                 ],
                 Text(
                   alert.message.isEmpty ? '—' : alert.message,
-                  style: const TextStyle(fontSize: 12.5),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: 0.8),
+                  ),
                 ),
-                const SizedBox(height: 4),
                 Text(
-                  'Since: ${formatEpochMs(alert.sinceMs)}'
-                  '${alert.clearedAtMs > 0 ? ' • Cleared: ${formatEpochMs(alert.clearedAtMs)}' : ''}',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(fontSize: 11),
+                  formatEpochMs(alert.sinceMs),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 10.5,
+                  ),
                 ),
               ],
             ),

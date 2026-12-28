@@ -22,19 +22,20 @@ void RelayChannel::begin() {
   lastSwitchMs_ = millis();
 }
 
-void RelayChannel::set(bool on, uint32_t nowMonoMs) {
-  if (on == on_) return;
+bool RelayChannel::set(bool on, uint32_t nowMonoMs) {
+  if (on == on_) return true;
   if (on && static_cast<uint32_t>(nowMonoMs - lastSwitchMs_) <
                 RELAY_MIN_SWITCH_INTERVAL_MS) {
     // Allow brief anti-chatter delay skip only for rapid re-ON.
     Serial.printf("[RELAY] %s anti-chatter hold skipped ON\n", name_);
-    return;
+    return false;
   }
   writePin(on);
   on_ = on;
   lastSwitchMs_ = nowMonoMs;
   Serial.printf("[RELAY] %s %s (GPIO%u=%u)\n", name_, on ? "ON" : "OFF", pin_,
                 on ? kRelayOnLevel : kRelayOffLevel);
+  return true;
 }
 
 void RelayChannel::forceOff(uint32_t nowMonoMs) {

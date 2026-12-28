@@ -43,7 +43,18 @@ void BuzzerManager::begin() {
 void BuzzerManager::playStartup(uint32_t nowMonoMs) {
   startupActive_ = true;
   startupStartMs_ = nowMonoMs;
+  startupDurMs_ = kStartupMs;
   writePin(true);
+}
+
+bool BuzzerManager::chirpOnce(uint32_t durationMs, uint32_t nowMonoMs) {
+  if (isRealAlarmPattern(pattern_) || testActive_) return false;
+  if (durationMs == 0 || durationMs > 100u) durationMs = 50u;
+  startupActive_ = true;
+  startupStartMs_ = nowMonoMs;
+  startupDurMs_ = durationMs;
+  writePin(true);
+  return true;
 }
 
 void BuzzerManager::setPattern(BuzzerPattern p, uint32_t nowMonoMs) {
@@ -159,7 +170,7 @@ void BuzzerManager::update(uint32_t nowMonoMs) {
 
   if (startupActive_) {
     const int32_t el = static_cast<int32_t>(nowMonoMs - startupStartMs_);
-    if (el >= static_cast<int32_t>(kStartupMs)) {
+    if (el >= static_cast<int32_t>(startupDurMs_)) {
       startupActive_ = false;
       patternStartMs_ = nowMonoMs;
       stepIndex_ = 0;

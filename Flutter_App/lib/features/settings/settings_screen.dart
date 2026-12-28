@@ -13,6 +13,7 @@ import '../../domain/models/paired_device.dart';
 import '../../shared/widgets/command_helper.dart';
 import '../../shared/widgets/section_card.dart';
 import '../../shared/widgets/status_pill.dart';
+import '../../shared/widgets/system_health_card.dart';
 import '../../shared/widgets/update_banner.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -362,6 +363,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
       children: [
+        // Self-Run Diagnostics (System Health)
+        const SystemHealthCard(),
+        const SizedBox(height: 12),
+
         // Connection Mode & Appearance
         SectionCard(
           child: Column(
@@ -668,8 +673,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               if (paired != null) ...[
                 const Divider(height: 24),
                 const Text(
-                  'Provision ESP32 Wi-Fi (STA)',
+                  'Change ESP32 Wi-Fi (No Reflash — Saved in NVS)',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Update hotspot SSID/password anytime without uploading code. Persists across reboots.',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 8),
                 TextField(

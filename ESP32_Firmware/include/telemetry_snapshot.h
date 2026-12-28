@@ -14,6 +14,7 @@ struct CloudDirtyFlags {
   bool reported = false;
   bool settings = false;
   bool display = false;
+  bool diag = false;
   bool emergency = false;
   bool alerts[static_cast<size_t>(AlertType::COUNT)]{};
   uint32_t alertLogCount = 0;
@@ -45,6 +46,7 @@ class SharedState {
   void markReportedDirty();
   void markSettingsDirty();
   void markDisplayDirty();
+  void markDiagDirty();
   void markEmergencyDirty();
   void markAlertDirty(AlertType type);
   void markAllCloudNodesDirty();
@@ -53,6 +55,7 @@ class SharedState {
   void requeueReportedDirty();
   void requeueSettingsDirty();
   void requeueDisplayDirty();
+  void requeueDiagDirty();
   void requeueEmergencyDirty();
   void requeueAlertDirty(AlertType type);
   CloudDirtyFlags consumeDirtyFlags();
