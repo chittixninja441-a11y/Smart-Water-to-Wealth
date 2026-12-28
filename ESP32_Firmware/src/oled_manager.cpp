@@ -166,21 +166,33 @@ bool OledManager::update(uint32_t nowMonoMs, const TelemetrySnapshot& snap,
     autoPage_ = static_cast<uint8_t>((autoPage_ + 1) % 60);
   }
 
+  const bool criticalOverride =
+      snap.safeMode || snap.emergency.latched ||
+      snap.alerts[static_cast<size_t>(AlertType::GAS_HIGH)].active ||
+      snap.alerts[static_cast<size_t>(AlertType::TEMP_HIGH)].active;
+
+  const bool fastAnim =
+      (displayState.mode == DisplayMode::EYES) || criticalOverride;
   const uint32_t refreshMs =
-      (displayState.mode == DisplayMode::EYES) ? 120u : OLED_REFRESH_MS;
+      fastAnim ? (clockHz_ >= 400000u ? 55u : 110u) : OLED_REFRESH_MS;
   if (static_cast<uint32_t>(nowMonoMs - lastDrawMs_) < refreshMs) {
     return expired;
   }
   lastDrawMs_ = nowMonoMs;
 
-  if (!probeAddress(address_, clockHz_)) {
-    if (++i2cFailCount_ >= 3) {
-      detected_ = false;
-      Serial.println("[OLED] Display disconnected (I2C NACK x3); pausing draws");
+  // Keep I2C probe fast during eye animations by probing once per second
+  // (still catches unplug/fault quickly without wasting frame bandwidth).
+  if (!fastAnim || static_cast<uint32_t>(nowMonoMs - lastProbeMs_) >= 1000u) {
+    lastProbeMs_ = nowMonoMs;
+    if (!probeAddress(address_, clockHz_)) {
+      if (++i2cFailCount_ >= 3) {
+        detected_ = false;
+        Serial.println("[OLED] Display disconnected (I2C NACK x3); pausing draws");
+      }
+      return expired;
     }
-    return expired;
+    i2cFailCount_ = 0;
   }
-  i2cFailCount_ = 0;
 
   drawFrame(snap, displayState, autoPage_, nowMonoMs);
   return expired;
@@ -415,82 +427,322 @@ void OledManager::drawCustomPage(const DisplayState& d) {
   }
 }
 
-void OledManager::drawEyesPage(uint32_t nowMonoMs) {
-  // Lightweight procedural robot/emoji eyes (DEX-BUDDY style):
-  // looks center -> left -> right -> up-left -> center with smooth blinks.
-  const uint32_t cycleMs = nowMonoMs % 9600u;
-  int8_t gazeX = 0;
-  int8_t gazeY = 0;
-  if (cycleMs < 1800u) {
-    gazeX = 0; gazeY = 0;
-  } else if (cycleMs < 3200u) {
-    gazeX = -10; gazeY = 0;
-  } else if (cycleMs < 4600u) {
-    gazeX = 10; gazeY = 0;
-  } else if (cycleMs < 5800u) {
-    gazeX = -6; gazeY = -6;
-  } else if (cycleMs < 7000u) {
-    gazeX = 6; gazeY = -5;
-  } else if (cycleMs < 8200u) {
-    gazeX = 0; gazeY = 4;
+uint32_t OledManager::nextEyeRand() {
+  uint32_t x = eyes_.rng;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  eyes_.rng = x ? x : 0x5A3C91E7u;
+  return eyes_.rng;
+}
+
+void OledManager::drawRoundedEye(int cx, int cy, int w, int h, int r) {
+  if (w < 4) w = 4;
+  if (h < 2) h = 2;
+  int maxR = (w < h ? w : h) / 2;
+  if (r > maxR) r = maxR;
+  if (r < 0) r = 0;
+  const int x = cx - w / 2;
+  const int y = cy - h / 2;
+  if (h <= 4) {
+    // Crisp closed blink bar (pure glowing horizontal eyelid)
+    u8_->drawRBox(x, cy - 1, w, 3, 1);
   } else {
-    gazeX = 0; gazeY = 0;
+    u8_->drawRBox(x, y, w, h, r);
+  }
+}
+
+void OledManager::drawEyesPage(uint32_t nowMonoMs) {
+  // Smooth Cozmo/RoboEyes-style procedural eyes:
+  // - Exponentially eased gaze saccades + perspective near-eye scaling
+  // - Explicit blink state machine (never drops a blink, supports double-blink)
+  // - Natural expression rotation: normal, happy ^ ^, curious, wink, surprised, sleepy
+  if (!eyes_.initialized) {
+    eyes_.initialized = true;
+    eyes_.rng = (nowMonoMs ^ 0xA5A55A5Au) | 1u;
+    eyes_.lastStepMs = nowMonoMs;
+    eyes_.nextLookMs = nowMonoMs + 1000u;
+    eyes_.nextBlinkMs = nowMonoMs + 1400u;
+    eyes_.nextMoodMs = nowMonoMs + 5000u;
+    eyes_.blinkState = 0;
+    eyes_.expr = 0;
+    eyes_.curX = eyes_.tgtX = 0.0f;
+    eyes_.curY = eyes_.tgtY = 0.0f;
+    eyes_.curW = eyes_.tgtW = 34.0f;
+    eyes_.curH = eyes_.tgtH = 36.0f;
   }
 
-  // Smooth periodic blink (twice per ~9.6s cycle, ~240ms each)
-  const uint32_t b1 = nowMonoMs % 4200u;
-  uint8_t eyeH = 30;
-  if (b1 > 3960u) {
-    const uint32_t phase = b1 - 3960u;
-    eyeH = (phase < 80u || phase > 160u) ? 14 : 4;
+  uint32_t dtMs = static_cast<uint32_t>(nowMonoMs - eyes_.lastStepMs);
+  if (dtMs > 200u) dtMs = 200u;
+  eyes_.lastStepMs = nowMonoMs;
+
+  // Choose new gaze target periodically (idle saccades)
+  if (static_cast<int32_t>(nowMonoMs - eyes_.nextLookMs) >= 0) {
+    const uint32_t r = nextEyeRand();
+    const uint8_t slot = static_cast<uint8_t>(r % 7u);
+    switch (slot) {
+      case 0: eyes_.tgtX = 0.0f;   eyes_.tgtY = 0.0f;  break;  // center
+      case 1: eyes_.tgtX = -13.0f; eyes_.tgtY = -1.0f; break;  // left
+      case 2: eyes_.tgtX = 13.0f;  eyes_.tgtY = -1.0f; break;  // right
+      case 3: eyes_.tgtX = -9.0f;  eyes_.tgtY = -7.0f; break;  // up-left
+      case 4: eyes_.tgtX = 9.0f;   eyes_.tgtY = -7.0f; break;  // up-right
+      case 5: eyes_.tgtX = 0.0f;   eyes_.tgtY = 6.0f;  break;  // down
+      default: eyes_.tgtX = -6.0f; eyes_.tgtY = 4.0f;  break;  // shy down-left
+    }
+    eyes_.nextLookMs = nowMonoMs + 950u + (r % 1300u);
   }
-  const int eyeW = 30;
-  const int radius = (eyeH >= 12) ? 8 : 2;
-  const int leftX = 24 + gazeX;
-  const int rightX = 74 + gazeX;
-  const int topY = 17 + gazeY + (30 - static_cast<int>(eyeH)) / 2;
+
+  // Rotate cute moods smoothly every 4.5-7s
+  if (static_cast<int32_t>(nowMonoMs - eyes_.nextMoodMs) >= 0) {
+    const uint32_t r = nextEyeRand();
+    const uint8_t pick = static_cast<uint8_t>(r % 10u);
+    if (pick < 4u) {
+      eyes_.expr = 0;  // normal
+    } else if (pick < 6u) {
+      eyes_.expr = 1;  // happy ^ ^
+      eyes_.tgtX = 0.0f;
+      eyes_.tgtY = -1.0f;
+    } else if (pick == 6u) {
+      eyes_.expr = 2;  // curious (one eye bigger)
+      eyes_.tgtX = (r & 0x100u) ? -12.0f : 12.0f;
+      eyes_.tgtY = -2.0f;
+    } else if (pick == 7u) {
+      eyes_.expr = 3;  // playful wink
+      eyes_.tgtX = 4.0f;
+      eyes_.tgtY = 0.0f;
+    } else if (pick == 8u) {
+      eyes_.expr = 4;  // surprised wide eyes
+      eyes_.tgtX = 0.0f;
+      eyes_.tgtY = -3.0f;
+    } else {
+      eyes_.expr = 5;  // sleepy relaxed eyes
+      eyes_.tgtX = 0.0f;
+      eyes_.tgtY = 3.0f;
+    }
+    const uint32_t holdMs = (eyes_.expr == 3u) ? 1100u
+                          : (eyes_.expr == 4u) ? 1500u
+                          : (eyes_.expr == 1u) ? 2600u
+                          : (3200u + (r % 2200u));
+    eyes_.nextMoodMs = nowMonoMs + holdMs;
+  }
+
+  // Target base eye size per expression
+  if (eyes_.expr == 4u) {
+    eyes_.tgtW = 36.0f;
+    eyes_.tgtH = 42.0f;
+  } else if (eyes_.expr == 1u) {
+    eyes_.tgtW = 36.0f;
+    eyes_.tgtH = 34.0f;
+  } else if (eyes_.expr == 5u) {
+    eyes_.tgtW = 34.0f;
+    eyes_.tgtH = 26.0f;
+  } else {
+    eyes_.tgtW = 34.0f;
+    eyes_.tgtH = 36.0f;
+  }
+
+  // Smooth exponential easing
+  const float gazeAlpha = (dtMs >= 90u) ? 0.55f : (static_cast<float>(dtMs) / 140.0f);
+  const float sizeAlpha = (dtMs >= 80u) ? 0.65f : (static_cast<float>(dtMs) / 110.0f);
+  eyes_.curX += (eyes_.tgtX - eyes_.curX) * gazeAlpha;
+  eyes_.curY += (eyes_.tgtY - eyes_.curY) * gazeAlpha;
+  eyes_.curW += (eyes_.tgtW - eyes_.curW) * sizeAlpha;
+  eyes_.curH += (eyes_.tgtH - eyes_.curH) * sizeAlpha;
+
+  const float tgtHappy = (eyes_.expr == 1u) ? 1.0f : 0.0f;
+  const float tgtSleep = (eyes_.expr == 5u) ? 1.0f : 0.0f;
+  eyes_.curHappy += (tgtHappy - eyes_.curHappy) * sizeAlpha;
+  eyes_.curSleep += (tgtSleep - eyes_.curSleep) * sizeAlpha;
+
+  // Guaranteed state-machine blink (closing -> closed -> opening, never skipped!)
+  float blinkScale = 1.0f;
+  if (eyes_.blinkState == 0u) {
+    if (static_cast<int32_t>(nowMonoMs - eyes_.nextBlinkMs) >= 0) {
+      eyes_.blinkState = 1u;
+      eyes_.blinkStartMs = nowMonoMs;
+      eyes_.doubleBlinkPending = ((nextEyeRand() % 3u) == 0u);
+    }
+  } else if (eyes_.blinkState == 1u) {
+    const uint32_t el = static_cast<uint32_t>(nowMonoMs - eyes_.blinkStartMs);
+    if (el >= 110u) {
+      blinkScale = 0.0f;
+      eyes_.blinkState = 2u;
+      eyes_.blinkStartMs = nowMonoMs;
+    } else {
+      blinkScale = 1.0f - (static_cast<float>(el) / 110.0f);
+    }
+  } else if (eyes_.blinkState == 2u) {
+    blinkScale = 0.0f;
+    if (static_cast<uint32_t>(nowMonoMs - eyes_.blinkStartMs) >= 110u) {
+      eyes_.blinkState = 3u;
+      eyes_.blinkStartMs = nowMonoMs;
+    }
+  } else {
+    const uint32_t el = static_cast<uint32_t>(nowMonoMs - eyes_.blinkStartMs);
+    if (el >= 130u) {
+      blinkScale = 1.0f;
+      eyes_.blinkState = 0u;
+      if (eyes_.doubleBlinkPending) {
+        eyes_.doubleBlinkPending = false;
+        eyes_.nextBlinkMs = nowMonoMs + 220u;
+      } else {
+        eyes_.nextBlinkMs = nowMonoMs + 2000u + (nextEyeRand() % 1800u);
+      }
+    } else {
+      blinkScale = static_cast<float>(el) / 130.0f;
+    }
+  }
+
+  // Gentle idle breathing (+/- 1px vertical sway)
+  const uint32_t breathPhase = nowMonoMs % 2800u;
+  const int breathY = (breathPhase < 1400u)
+                          ? static_cast<int>((breathPhase * 2u) / 1400u)
+                          : static_cast<int>(((2800u - breathPhase) * 2u) / 1400u);
+
+  // Perspective size shift when looking left/right (RoboEyes signature look)
+  const float gazeShift = eyes_.curX / 13.0f;  // -1 .. +1
+  int lw = static_cast<int>(eyes_.curW - gazeShift * 3.0f);
+  int rw = static_cast<int>(eyes_.curW + gazeShift * 3.0f);
+  float lhBase = eyes_.curH - gazeShift * 4.0f;
+  float rhBase = eyes_.curH + gazeShift * 4.0f;
+
+  // Curious expression exaggerates near eye
+  if (eyes_.expr == 2u) {
+    if (eyes_.curX < 0.0f) {
+      lhBase += 7.0f;
+      rhBase -= 4.0f;
+    } else {
+      rhBase += 7.0f;
+      lhBase -= 4.0f;
+    }
+  }
+
+  int lh = static_cast<int>(lhBase * blinkScale);
+  int rh = static_cast<int>(rhBase * blinkScale);
+  // Subtle squash-stretch widen during mid-blink
+  if (blinkScale < 0.85f && blinkScale > 0.05f) {
+    lw += 3;
+    rw += 3;
+  }
+
+  // Playful wink keeps left eye closed cleanly
+  if (eyes_.expr == 3u) {
+    lh = 3;
+    lw = 36;
+  }
+
+  const int lcx = 39 + static_cast<int>(eyes_.curX);
+  const int rcx = 89 + static_cast<int>(eyes_.curX);
+  const int cy = 32 + static_cast<int>(eyes_.curY) + (breathY - 1);
 
   u8_->setDrawColor(1);
-  u8_->drawRBox(leftX, topY, eyeW, eyeH, radius);
-  u8_->drawRBox(rightX, topY, eyeW, eyeH, radius);
+  drawRoundedEye(lcx, cy, lw, lh, 10);
+  drawRoundedEye(rcx, cy, rw, rh, 10);
 
-  // Subtle cute specular highlight when eyes are open
-  if (eyeH >= 18) {
+  // Happy ^ ^ smiling lower-lid cutouts
+  if (eyes_.curHappy > 0.15f && blinkScale > 0.45f) {
     u8_->setDrawColor(0);
-    u8_->drawDisc(leftX + 9, topY + 9, 3);
-    u8_->drawDisc(rightX + 9, topY + 9, 3);
+    const int push = static_cast<int>(eyes_.curHappy * 18.0f);
+    const int lTop = cy + lh / 2 - push;
+    const int rTop = cy + rh / 2 - push;
+    u8_->drawDisc(lcx, lTop + 18, 21);
+    u8_->drawDisc(rcx, rTop + 18, 21);
+    u8_->setDrawColor(1);
+  }
+
+  // Sleepy relaxed heavy upper eyelids
+  if (eyes_.curSleep > 0.15f && blinkScale > 0.35f) {
+    u8_->setDrawColor(0);
+    const int drop = static_cast<int>(eyes_.curSleep * 9.0f);
+    u8_->drawBox(lcx - lw / 2 - 2, cy - lh / 2 - 2, lw + 4, drop + 2);
+    u8_->drawBox(rcx - rw / 2 - 2, cy - rh / 2 - 2, rw + 4, drop + 2);
     u8_->setDrawColor(1);
   }
 }
 
-void OledManager::drawMoodEyes(uint8_t mood) {
-  // Compact expressive eyes placed cleanly in upper area (y=17..37).
+void OledManager::drawMoodEyes(uint8_t mood, uint32_t nowMonoMs) {
+  // Animated expressive mood eyes placed in upper alert area (y=15..39).
   // mood 1 = sad / upset (software crash / SAFE_MODE)
   // mood 2 = angry (gas / temp / emergency alert)
-  const int lx = 30;
-  const int rx = 74;
-  const int ey = 17;
-  const int ew = 24;
-  const int eh = 18;
-
-  u8_->setDrawColor(1);
-  u8_->drawRBox(lx, ey, ew, eh, 5);
-  u8_->drawRBox(rx, ey, ew, eh, 5);
-
-  u8_->setDrawColor(0);
-  if (mood == 2) {
-    // Angry inward-slanting eyebrow cutouts
-    u8_->drawTriangle(lx - 1, ey - 1, lx + ew + 1, ey - 1, lx + ew + 1, ey + 9);
-    u8_->drawTriangle(rx - 1, ey - 1, rx + ew + 1, ey - 1, rx - 1, ey + 9);
-  } else {
-    // Sad / upset outward-drooping eyebrow cutouts
-    u8_->drawTriangle(lx - 1, ey - 1, lx + ew + 1, ey - 1, lx - 1, ey + 9);
-    u8_->drawTriangle(rx - 1, ey - 1, rx + ew + 1, ey - 1, rx + ew + 1, ey + 9);
+  if (eyes_.moodNextBlinkMs == 0u) {
+    eyes_.moodNextBlinkMs = nowMonoMs + 2200u;
   }
+  bool closed = false;
+  if (!eyes_.moodBlinking &&
+      static_cast<int32_t>(nowMonoMs - eyes_.moodNextBlinkMs) >= 0) {
+    eyes_.moodBlinking = true;
+    eyes_.moodBlinkStartMs = nowMonoMs;
+  }
+  int eh = 20;
+  if (eyes_.moodBlinking) {
+    const uint32_t el = static_cast<uint32_t>(nowMonoMs - eyes_.moodBlinkStartMs);
+    if (el < 85u) {
+      eh = 10;
+    } else if (el < 185u) {
+      eh = 3;
+      closed = true;
+    } else if (el < 270u) {
+      eh = 10;
+    } else {
+      eyes_.moodBlinking = false;
+      eyes_.moodNextBlinkMs =
+          nowMonoMs + (mood == 2u ? 1900u : 2900u) + (nextEyeRand() % 900u);
+    }
+  }
+
+  int dx = 0;
+  int dy = 0;
+  if (mood == 2u) {
+    // Angry glaring tremor + left-right sweep
+    const uint32_t p = nowMonoMs % 1600u;
+    if (p < 400u) dx = -5;
+    else if (p < 800u) dx = 5;
+    else dx = 0;
+    if ((nowMonoMs / 90u) & 1u) dx += 1;
+    else dx -= 1;
+    dy = ((nowMonoMs / 180u) & 1u) ? 0 : 1;
+  } else {
+    // Sad heavy downward drift + slow shake
+    const uint32_t p = nowMonoMs % 3200u;
+    dx = (p < 1600u) ? -2 : 2;
+    dy = (p < 1600u) ? 1 : 2;
+  }
+
+  const int lcx = 40 + dx;
+  const int rcx = 88 + dx;
+  const int cy = 27 + dy;
+  const int ew = 28;
+
   u8_->setDrawColor(1);
+  drawRoundedEye(lcx, cy, ew, eh, 6);
+  drawRoundedEye(rcx, cy, ew, eh, 6);
+
+  if (!closed) {
+    const int lx = lcx - ew / 2;
+    const int rx = rcx - ew / 2;
+    const int ey = cy - eh / 2;
+    u8_->setDrawColor(0);
+    if (mood == 2u) {
+      // Fierce angry inward-slanting eyebrow cutouts
+      u8_->drawTriangle(lx - 2, ey - 2, lx + ew + 2, ey - 2, lx + ew + 2, ey + 11);
+      u8_->drawTriangle(rx - 2, ey - 2, rx + ew + 2, ey - 2, rx - 2, ey + 11);
+    } else {
+      // Sad / upset outward-drooping eyebrow cutouts
+      u8_->drawTriangle(lx - 2, ey - 2, lx + ew + 2, ey - 2, lx - 2, ey + 10);
+      u8_->drawTriangle(rx - 2, ey - 2, rx + ew + 2, ey - 2, rx + ew + 2, ey + 10);
+      // Cute animated falling tear droplet under left eye
+      u8_->setDrawColor(1);
+      const int tearY = cy + eh / 2 + 1 + static_cast<int>((nowMonoMs / 140u) % 7u);
+      if (tearY <= 40) {
+        u8_->drawDisc(lx + 7, tearY, 1);
+      }
+    }
+    u8_->setDrawColor(1);
+  }
 }
 
-void OledManager::drawAlertOverride(const TelemetrySnapshot& snap) {
+void OledManager::drawAlertOverride(const TelemetrySnapshot& snap,
+                                    uint32_t nowMonoMs) {
   u8_->drawBox(0, 0, 128, 13);
   u8_->setDrawColor(0);
   u8_->setFont(u8g2_font_6x10_tf);
@@ -499,21 +751,21 @@ void OledManager::drawAlertOverride(const TelemetrySnapshot& snap) {
   u8_->drawStr((128 - w) / 2, 10, hdr);
   u8_->setDrawColor(1);
 
-  // Expressive mood eyes: sad/upset on SAFE_MODE crash, angry on real alert.
-  drawMoodEyes(snap.safeMode ? 1 : 2);
+  // Expressive animated mood eyes: sad/upset on SAFE_MODE crash, angry on real alert.
+  drawMoodEyes(snap.safeMode ? 1 : 2, nowMonoMs);
 
   u8_->setFont(u8g2_font_5x8_tf);
   char buf[36];
   if (snap.emergency.latched) {
     snprintf(buf, sizeof(buf), "LOCK:%s %.14s",
              toString(snap.reported.safetyLock), snap.emergency.reason);
-    u8_->drawStr(0, 48, buf);
+    u8_->drawStr(0, 49, buf);
   } else if (snap.safeMode) {
-    u8_->drawStr(16, 48, "Crash loop - check ESP");
+    u8_->drawStr(16, 49, "Crash loop - check ESP");
   }
   snprintf(buf, sizeof(buf), "MQ2:%u(%s) T:%.1fC", snap.gas.raw,
            toString(snap.gas.state), snap.dht.tempC);
-  u8_->drawStr(0, 60, buf);
+  u8_->drawStr(0, 61, buf);
 }
 
 void OledManager::drawFrame(const TelemetrySnapshot& snap,
@@ -527,7 +779,7 @@ void OledManager::drawFrame(const TelemetrySnapshot& snap,
       snap.alerts[static_cast<size_t>(AlertType::TEMP_HIGH)].active;
 
   if (criticalOverride) {
-    drawAlertOverride(snap);
+    drawAlertOverride(snap, nowMonoMs);
   } else {
     switch (d.mode) {
       case DisplayMode::LOGO:

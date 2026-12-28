@@ -127,7 +127,8 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                   mode == DisplayMode.auto ||
                   mode == DisplayMode.developer ||
                   mode == DisplayMode.telemetry ||
-                  mode == DisplayMode.alerts
+                  mode == DisplayMode.alerts ||
+                  mode == DisplayMode.eyes
               ? ''
               : sanitizeOledText(
                   rawText,
@@ -650,7 +651,7 @@ class _OledScreenState extends ConsumerState<OledScreen> {
                   DisplayMode.alerts =>
                     'Pins active safety alarms & fault codes on the OLED.',
                   DisplayMode.eyes =>
-                    'Custom animated robot eyes (looking around & blinking). Shown only when selected; angry eyes appear on alerts and sad eyes on crash/safe mode.',
+                    'RoboEyes-style blinking & looking eyes (happy, curious, wink, surprised, sleepy). Alerts show animated angry eyes; crash/safe mode shows sad eyes with tear.',
                   _ => '',
                 },
                 style: const TextStyle(fontSize: 12),
@@ -1194,43 +1195,7 @@ class OledPreviewWidget extends StatelessWidget {
         return _buildAlertsPage(pixel);
 
       case DisplayMode.eyes:
-        return Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                for (var i = 0; i < 2; i++)
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: pixel,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    alignment: const Alignment(-0.35, -0.35),
-                    child: Container(
-                      width: 10,
-                      height: 10,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF061018),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'EYES (CUSTOM)',
-              style: TextStyle(
-                fontSize: 8.5,
-                fontWeight: FontWeight.w700,
-                color: pixel.withValues(alpha: 0.7),
-              ),
-            ),
-          ],
-        );
+        return _AnimatedOledEyes(pixel: pixel, bg: skin.bg);
 
       case DisplayMode.telemetry:
         return _buildSensorsPage(pixel);
@@ -1365,4 +1330,182 @@ class OledPreviewWidget extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Live RoboEyes-style animated preview matching the ESP32 `drawEyesPage` engine.
+/// Uses a lightweight timer only while mounted in EYES mode.
+class _AnimatedOledEyes extends StatefulWidget {
+  final Color pixel;
+  final Color bg;
+  const _AnimatedOledEyes({required this.pixel, required this.bg});
+
+  @override
+  State<_AnimatedOledEyes> createState() => _AnimatedOledEyesState();
+}
+
+class _AnimatedOledEyesState extends State<_AnimatedOledEyes> {
+  Timer? _timer;
+  int _elapsedMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 55), (_) {
+      if (!mounted) return;
+      setState(() => _elapsedMs += 55);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _RoboEyesPainter(
+        elapsedMs: _elapsedMs,
+        pixel: widget.pixel,
+        bg: widget.bg,
+      ),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _RoboEyesPainter extends CustomPainter {
+  final int elapsedMs;
+  final Color pixel;
+  final Color bg;
+
+  const _RoboEyesPainter({
+    required this.elapsedMs,
+    required this.pixel,
+    required this.bg,
+  });
+
+  double _smooth(double a, double b, double t) {
+    final c = t.clamp(0.0, 1.0);
+    final e = c * c * (3 - 2 * c);
+    return a + (b - a) * e;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 128.0;
+    final sy = size.height / 64.0;
+    final cycle = elapsedMs % 9600;
+
+    double gx = 0;
+    double gy = 0;
+    if (cycle < 1200) {
+      gx = 0;
+      gy = 0;
+    } else if (cycle < 1700) {
+      final t = (cycle - 1200) / 500.0;
+      gx = _smooth(0, -13, t);
+      gy = _smooth(0, -1, t);
+    } else if (cycle < 2700) {
+      gx = -13;
+      gy = -1;
+    } else if (cycle < 3200) {
+      final t = (cycle - 2700) / 500.0;
+      gx = _smooth(-13, 13, t);
+      gy = -1;
+    } else if (cycle < 4400) {
+      gx = 13;
+      gy = -1;
+    } else if (cycle < 5000) {
+      final t = (cycle - 4400) / 600.0;
+      gx = _smooth(13, 0, t);
+      gy = _smooth(-1, -5, t);
+    } else if (cycle < 6800) {
+      gx = 0;
+      gy = -2;
+    } else if (cycle < 7400) {
+      final t = (cycle - 6800) / 600.0;
+      gx = _smooth(0, 6, t);
+      gy = _smooth(-2, 0, t);
+    } else {
+      final t = (cycle - 7400) / 600.0;
+      gx = _smooth(6, 0, t);
+      gy = 0;
+    }
+
+    // Crisp blinks (single + double-blink pattern)
+    double blinkScale = 1.0;
+    final b = elapsedMs % 3000;
+    if (b >= 2620 && b < 2960) {
+      final p = b - 2620;
+      if (p < 110) {
+        blinkScale = 1.0 - (p / 110.0);
+      } else if (p < 220) {
+        blinkScale = 0.0;
+      } else {
+        blinkScale = (p - 220) / 120.0;
+      }
+    }
+
+    final happy = cycle >= 5000 && cycle < 6800;
+    final wink = cycle >= 7600 && cycle < 8500;
+    final shift = gx / 13.0;
+    final breath = ((elapsedMs % 2800) < 1400)
+        ? ((elapsedMs % 2800) / 1400.0) * 2.0 - 1.0
+        : (1.0 - ((elapsedMs % 2800) - 1400) / 1400.0) * 2.0 - 1.0;
+
+    double lw = 34.0 - shift * 3.0;
+    double rw = 34.0 + shift * 3.0;
+    double lh = (36.0 - shift * 4.0) * blinkScale;
+    double rh = (36.0 + shift * 4.0) * blinkScale;
+    if (blinkScale < 0.85 && blinkScale > 0.05) {
+      lw += 3;
+      rw += 3;
+    }
+    if (wink) {
+      lh = 3;
+      lw = 36;
+    }
+
+    final lcx = (39.0 + gx) * sx;
+    final rcx = (89.0 + gx) * sx;
+    final cy = (32.0 + gy + breath) * sy;
+
+    final fg = Paint()..color = pixel;
+    final cutout = Paint()..color = bg;
+
+    void drawEye(double cx, double w, double h) {
+      final ew = w * sx;
+      final eh = (h <= 4 ? 3.0 : h) * sy;
+      final r = (h <= 4 ? 1.5 : 10.0) * (sx < sy ? sx : sy);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(cx, cy), width: ew, height: eh),
+          Radius.circular(r.clamp(0.0, (ew < eh ? ew : eh) / 2)),
+        ),
+        fg,
+      );
+    }
+
+    drawEye(lcx, lw, lh);
+    drawEye(rcx, rw, rh);
+
+    if (happy && blinkScale > 0.45) {
+      canvas.drawCircle(
+        Offset(lcx, cy + (lh * 0.5) * sy),
+        20 * sx,
+        cutout,
+      );
+      canvas.drawCircle(
+        Offset(rcx, cy + (rh * 0.5) * sy),
+        20 * sx,
+        cutout,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RoboEyesPainter old) =>
+      old.elapsedMs != elapsedMs || old.pixel != pixel || old.bg != bg;
 }

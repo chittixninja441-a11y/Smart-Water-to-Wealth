@@ -41,8 +41,37 @@ class OledManager {
   void drawTeamPage(const DisplayState& d, uint8_t pageIdx);
   void drawCustomPage(const DisplayState& d);
   void drawEyesPage(uint32_t nowMonoMs);
-  void drawMoodEyes(uint8_t mood);  // 1 = sad/crash, 2 = angry/alert
-  void drawAlertOverride(const TelemetrySnapshot& snap);
+  void drawMoodEyes(uint8_t mood, uint32_t nowMonoMs);  // 1 = sad/crash, 2 = angry/alert
+  void drawAlertOverride(const TelemetrySnapshot& snap, uint32_t nowMonoMs);
+  void drawRoundedEye(int cx, int cy, int w, int h, int r);
+  uint32_t nextEyeRand();
+
+  struct EyesAnim {
+    bool initialized = false;
+    uint32_t rng = 0x5A3C91E7u;
+    uint32_t lastStepMs = 0;
+    uint32_t nextLookMs = 0;
+    uint32_t nextBlinkMs = 0;
+    uint32_t nextMoodMs = 0;
+    uint32_t blinkStartMs = 0;
+    uint8_t blinkState = 0;  // 0=open, 1=closing, 2=closed, 3=opening
+    bool doubleBlinkPending = false;
+    uint8_t expr = 0;  // 0=normal, 1=happy, 2=curious, 3=winkL, 4=surprised, 5=sleepy
+    float curX = 0.0f;
+    float curY = 0.0f;
+    float tgtX = 0.0f;
+    float tgtY = 0.0f;
+    float curW = 34.0f;
+    float curH = 36.0f;
+    float tgtW = 34.0f;
+    float tgtH = 36.0f;
+    float curHappy = 0.0f;
+    float curSleep = 0.0f;
+    // Alert/crash mood eye blink timer
+    uint32_t moodBlinkStartMs = 0;
+    uint32_t moodNextBlinkMs = 0;
+    bool moodBlinking = false;
+  };
 
   U8G2* u8_ = nullptr;
   OledDriver driver_ = OledDriver::SH1106;
@@ -50,9 +79,11 @@ class OledManager {
   uint8_t address_ = 0;
   uint32_t clockHz_ = 100000u;
   uint32_t lastDrawMs_ = 0;
+  uint32_t lastProbeMs_ = 0;
   uint32_t lastPageSwitchMs_ = 0;
   uint8_t autoPage_ = 0;
   uint8_t i2cFailCount_ = 0;
+  EyesAnim eyes_{};
 };
 
 }  // namespace w2w
