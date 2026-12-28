@@ -1,0 +1,60 @@
+name: Firebase Rules & Hosting Deploy
+
+# Automatically validates RTDB rules whenever Firebase/** changes on main.
+# Deploys database rules + Hosting ONLY when FIREBASE_SERVICE_ACCOUNT (JSON) or
+# FIREBASE_TOKEN is configured in GitHub repository secrets.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Firebase/**'
+      - '.github/workflows/firebase-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Firebase
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check rules sync
+        run: |
+          npm --prefix tests ci
+          node tools/build_rules.js
+          git diff --exit-code database.rules.json
+
+      - name: Run RTDB rules emulator tests
+        run: npx --yes firebase-tools@15 emulators:exec --only database --project demo-w2w "npm --prefix tests test"
+
+      - name: Deploy database rules and Hosting (optional secret)
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "${FIREBASE_SA_JSON:-}" ]; then
+            SA_PATH="${RUNNER_TEMP}/firebase-sa.json"
+            printf '%s' "$FIREBASE_SA_JSON" > "$SA_PATH"
+            trap 'rm -f "$SA_PATH"' EXIT
+            export GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH"
+            npx --yes firebase-tools@15 deploy --only database,hosting --project smart-waste-to-wealth --non-interactive
+          elif [ -n "${FIREBASE_TOKEN:-}" ]; then
+            npx --yes firebase-tools@15 deploy --only database,hosting --project smart-waste-to-wealth --non-interactive
+          else
+            echo "::notice::Skipping Firebase deploy — add FIREBASE_SERVICE_ACCOUNT (recommended) or FIREBASE_TOKEN in GitHub repo Secrets to enable auto-deploy."
+          fi
