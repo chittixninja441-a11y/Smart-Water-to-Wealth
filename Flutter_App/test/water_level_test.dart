@@ -59,5 +59,25 @@ void main() {
       expect(sample.lowerWaterPct, 62.0);
       expect(sample.upperWaterPct, 41.0);
     });
+
+    test('surfaces sensor wiring fault when signal stays high with power off', () {
+      final reading = WaterLevelReading.fromJson({
+        'enabled': true,
+        'lowerPct': 100,
+        'upperPct': 0,
+        'lowerRaw': 4095,
+        'upperRaw': 0,
+        'lowerOffRaw': 3900,
+        'upperOffRaw': 0,
+        'lowerFault': true,
+        'upperFault': false,
+        'state': 'IDLE_WAIT',
+      });
+
+      expect(reading.hasFault, isTrue);
+      expect(reading.lowerFault, isTrue);
+      expect(reading.lowerOffRaw, 3900);
+      expect(reading.stateLabel, 'SENSOR FAULT');
+    });
   });
 }

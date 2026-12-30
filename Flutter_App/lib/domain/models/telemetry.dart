@@ -102,9 +102,13 @@ class WaterLevelReading {
   final int upperPct;
   final int lowerRaw;
   final int upperRaw;
+  final int lowerOffRaw;
+  final int upperOffRaw;
   final String state; // IDLE_WAIT | PUMPING | DRAIN_WAIT | LOCK_LOW_WATER | LOCK_OVERFLOW
   final bool lockLow;
   final bool lockOverflow;
+  final bool lowerFault;
+  final bool upperFault;
 
   const WaterLevelReading({
     this.enabled = false,
@@ -112,14 +116,20 @@ class WaterLevelReading {
     this.upperPct = 0,
     this.lowerRaw = 0,
     this.upperRaw = 0,
+    this.lowerOffRaw = 0,
+    this.upperOffRaw = 0,
     this.state = 'IDLE_WAIT',
     this.lockLow = false,
     this.lockOverflow = false,
+    this.lowerFault = false,
+    this.upperFault = false,
   });
 
+  bool get hasFault => lowerFault || upperFault;
   bool get isLocked => lockLow || lockOverflow;
 
   String get stateLabel {
+    if (hasFault) return 'SENSOR FAULT';
     switch (state.toUpperCase()) {
       case 'PUMPING':
         return 'PUMPING';
@@ -141,9 +151,13 @@ class WaterLevelReading {
       upperPct: asInt(json['upperPct'], 0).clamp(0, 100),
       lowerRaw: asInt(json['lowerRaw'], 0),
       upperRaw: asInt(json['upperRaw'], 0),
+      lowerOffRaw: asInt(json['lowerOffRaw'], 0),
+      upperOffRaw: asInt(json['upperOffRaw'], 0),
       state: (json['state'] ?? 'IDLE_WAIT').toString().toUpperCase(),
       lockLow: asBool(json['lockLow'], false),
       lockOverflow: asBool(json['lockOverflow'], false),
+      lowerFault: asBool(json['lowerFault'], false),
+      upperFault: asBool(json['upperFault'], false),
     );
   }
 }

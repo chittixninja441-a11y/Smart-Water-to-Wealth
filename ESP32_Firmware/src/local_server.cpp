@@ -69,9 +69,13 @@ void writeStatusPayload(const TelemetrySnapshot& s,
   wl["upperPct"] = s.waterLevel.upperPct;
   wl["lowerRaw"] = s.waterLevel.lowerRaw;
   wl["upperRaw"] = s.waterLevel.upperRaw;
+  wl["lowerOffRaw"] = s.waterLevel.lowerOffRaw;
+  wl["upperOffRaw"] = s.waterLevel.upperOffRaw;
   wl["state"] = toString(s.waterLevel.state);
   wl["lockLow"] = s.waterLevel.lockLow;
   wl["lockOverflow"] = s.waterLevel.lockOverflow;
+  wl["lowerFault"] = s.waterLevel.lowerFault;
+  wl["upperFault"] = s.waterLevel.upperFault;
   JsonObject net = tel["net"].to<JsonObject>();
   net["rssi"] = s.net.rssi;
   net["mode"] = toString(s.net.mode);
@@ -168,6 +172,10 @@ void writeStatusPayload(const TelemetrySnapshot& s,
     putCheck("network", s.diag.network);
     putCheck("memory", s.diag.memory);
     putCheck("buzzer", s.diag.buzzer);
+    putCheck("waterLower", s.diag.waterLower);
+    putCheck("waterUpper", s.diag.waterUpper);
+    putCheck("l298n", s.diag.l298n);
+    putCheck("relays", s.diag.relays);
   }
 
   JsonObject em = root["emergency"].to<JsonObject>();

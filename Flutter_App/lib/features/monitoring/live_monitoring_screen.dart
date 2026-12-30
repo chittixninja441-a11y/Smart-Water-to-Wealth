@@ -319,7 +319,7 @@ class _DualTankWaterCard extends StatelessWidget {
     final active = isLive && waterLevel.enabled;
     final stateColor = !active
         ? AppColors.darkTextMuted
-        : (waterLevel.lockLow
+        : ((waterLevel.hasFault || waterLevel.lockLow)
               ? AppColors.emergency
               : (waterLevel.lockOverflow
                     ? AppColors.warning
@@ -332,6 +332,8 @@ class _DualTankWaterCard extends StatelessWidget {
       required String pinLabel,
       required int pct,
       required int raw,
+      required int offRaw,
+      required bool fault,
       required bool alert,
       required String alertText,
       required Color barColor,
@@ -353,11 +355,17 @@ class _DualTankWaterCard extends StatelessWidget {
                 ),
               ),
               Text(
-                active ? '$pct%  •  raw $raw' : '--',
+                active
+                    ? (fault
+                          ? 'FAULT • off $offRaw / on $raw'
+                          : '$pct%  •  raw $raw (off $offRaw)')
+                    : '--',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: alert && active ? barColor : AppColors.darkTextMuted,
+                  color: (fault || alert) && active
+                      ? barColor
+                      : AppColors.darkTextMuted,
                 ),
               ),
             ],
@@ -372,7 +380,17 @@ class _DualTankWaterCard extends StatelessWidget {
               valueColor: AlwaysStoppedAnimation<Color>(barColor),
             ),
           ),
-          if (active && alert) ...[
+          if (active && fault) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Sensor wiring fault: signal stays HIGH while D32 power is OFF — check S/+/GND.',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: AppColors.emergency,
+              ),
+            ),
+          ] else if (active && alert) ...[
             const SizedBox(height: 4),
             Text(
               alertText,
@@ -380,6 +398,17 @@ class _DualTankWaterCard extends StatelessWidget {
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 color: barColor,
+              ),
+            ),
+          ],
+          if (active && !fault && raw >= 4080) ...[
+            const SizedBox(height: 2),
+            const Text(
+              'Reading saturated at MAX (4095) — if sensor is dry, check S/+ swap, GND, or moisture.',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.warning,
               ),
             ),
           ],
@@ -429,9 +458,13 @@ class _DualTankWaterCard extends StatelessWidget {
             pinLabel: 'D34 / GPIO34',
             pct: waterLevel.lowerPct,
             raw: waterLevel.lowerRaw,
+            offRaw: waterLevel.lowerOffRaw,
+            fault: waterLevel.lowerFault,
             alert: waterLevel.lockLow,
             alertText: 'Low water detected — Stage 3 pump cutoff active',
-            barColor: waterLevel.lockLow ? AppColors.emergency : AppColors.info,
+            barColor: (waterLevel.lowerFault || waterLevel.lockLow)
+                ? AppColors.emergency
+                : AppColors.info,
           ),
           const SizedBox(height: 12),
           tankBar(
@@ -439,11 +472,15 @@ class _DualTankWaterCard extends StatelessWidget {
             pinLabel: 'VP / GPIO36',
             pct: waterLevel.upperPct,
             raw: waterLevel.upperRaw,
+            offRaw: waterLevel.upperOffRaw,
+            fault: waterLevel.upperFault,
             alert: waterLevel.lockOverflow,
             alertText: 'Tank full / overflow risk — Stage 3 pump cutoff active',
-            barColor: waterLevel.lockOverflow
-                ? AppColors.warning
-                : AppColors.cyan,
+            barColor: waterLevel.upperFault
+                ? AppColors.emergency
+                : (waterLevel.lockOverflow
+                      ? AppColors.warning
+                      : AppColors.cyan),
           ),
           const SizedBox(height: 8),
           const Text(

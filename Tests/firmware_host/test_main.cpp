@@ -974,9 +974,24 @@ void testSelfRunDiagnosticsCore() {
   ok.cloudState = CloudState::ONLINE;
   ok.freeHeap = 140000;
   ok.resetReason = "POWERON";
+  ok.waterEnabled = true;
+  ok.waterLowerRaw = 1200;
+  ok.waterLowerOffRaw = 0;
+  ok.waterLowerPct = 44;
+  ok.waterUpperRaw = 1000;
+  ok.waterUpperOffRaw = 0;
+  ok.waterUpperPct = 36;
   DiagReport rOk = evaluateDiagnostics(ok);
   EXPECT_EQ_INT(static_cast<int>(rOk.overall), static_cast<int>(DiagStatus::PASS),
                 "healthy diag overall PASS");
+  EXPECT_EQ_INT(static_cast<int>(rOk.waterLower.status), static_cast<int>(DiagStatus::PASS),
+                "water lower PASS");
+  EXPECT_EQ_INT(static_cast<int>(rOk.waterUpper.status), static_cast<int>(DiagStatus::PASS),
+                "water upper PASS");
+  EXPECT_EQ_INT(static_cast<int>(rOk.l298n.status), static_cast<int>(DiagStatus::PASS),
+                "l298n PASS");
+  EXPECT_EQ_INT(static_cast<int>(rOk.relays.status), static_cast<int>(DiagStatus::PASS),
+                "relays PASS");
 
   // 2. Default PIN + weak Wi-Fi -> WARN
   DiagInputs warnIn = ok;

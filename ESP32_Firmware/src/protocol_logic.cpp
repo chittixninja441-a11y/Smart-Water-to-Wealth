@@ -1632,9 +1632,73 @@ DiagReport evaluateDiagnostics(const DiagInputs& in) {
     copyStr(r.buzzer.detail, sizeof(r.buzzer.detail), "Ready (no chirp)");
   }
 
+  // 8. Water Lower (D34)
+  if (!in.waterEnabled) {
+    r.waterLower.status = DiagStatus::WARN;
+    copyStr(r.waterLower.detail, sizeof(r.waterLower.detail), "Disabled in config");
+  } else if (in.waterLowerFault) {
+    r.waterLower.status = DiagStatus::FAIL;
+    snprintf(r.waterLower.detail, sizeof(r.waterLower.detail),
+             "FAULT off=%u on=%u (D34)", in.waterLowerOffRaw, in.waterLowerRaw);
+  } else if (in.waterLowerRaw >= 4080u) {
+    r.waterLower.status = DiagStatus::WARN;
+    snprintf(r.waterLower.detail, sizeof(r.waterLower.detail),
+             "MAX %u (check S/+/wet)", in.waterLowerRaw);
+  } else {
+    r.waterLower.status = DiagStatus::PASS;
+    snprintf(r.waterLower.detail, sizeof(r.waterLower.detail),
+             "%u%% (off=%u on=%u)", in.waterLowerPct, in.waterLowerOffRaw,
+             in.waterLowerRaw);
+  }
+
+  // 9. Water Upper (VP / GPIO36)
+  if (!in.waterEnabled) {
+    r.waterUpper.status = DiagStatus::WARN;
+    copyStr(r.waterUpper.detail, sizeof(r.waterUpper.detail), "Disabled in config");
+  } else if (in.waterUpperFault) {
+    r.waterUpper.status = DiagStatus::FAIL;
+    snprintf(r.waterUpper.detail, sizeof(r.waterUpper.detail),
+             "FAULT off=%u on=%u (VP)", in.waterUpperOffRaw, in.waterUpperRaw);
+  } else if (in.waterUpperRaw >= 4080u) {
+    r.waterUpper.status = DiagStatus::WARN;
+    snprintf(r.waterUpper.detail, sizeof(r.waterUpper.detail),
+             "MAX %u (check S/+/full)", in.waterUpperRaw);
+  } else {
+    r.waterUpper.status = DiagStatus::PASS;
+    snprintf(r.waterUpper.detail, sizeof(r.waterUpper.detail),
+             "%u%% (off=%u on=%u)", in.waterUpperPct, in.waterUpperOffRaw,
+             in.waterUpperRaw);
+  }
+
+  // 10. L298N Motor Driver (no hardware feedback/current sensor installed)
+  if (in.safeMode) {
+    r.l298n.status = DiagStatus::WARN;
+    copyStr(r.l298n.detail, sizeof(r.l298n.detail),
+            "Locked OFF (SAFE_MODE)");
+  } else {
+    r.l298n.status = DiagStatus::PASS;
+    snprintf(r.l298n.detail, sizeof(r.l298n.detail),
+             "S1=%s S4=%s (no FB sensor)", in.stage1On ? "ON" : "OFF",
+             in.stage4On ? "ON" : "OFF");
+  }
+
+  // 11. 2-Channel Relay Module (no hardware feedback sensor installed)
+  if (in.safeMode) {
+    r.relays.status = DiagStatus::WARN;
+    copyStr(r.relays.detail, sizeof(r.relays.detail),
+            "Locked OFF (SAFE_MODE)");
+  } else {
+    r.relays.status = DiagStatus::PASS;
+    snprintf(r.relays.detail, sizeof(r.relays.detail),
+             "S3=%s S5=%s (no FB sensor)", in.stage3On ? "ON" : "OFF",
+             in.stage5On ? "ON" : "OFF");
+  }
+
   // Overall rollup
-  DiagStatus all[] = {r.oled.status, r.dht11.status, r.mq2.status, r.nvs.status,
-                      r.network.status, r.memory.status, r.buzzer.status};
+  DiagStatus all[] = {r.oled.status,       r.dht11.status,      r.mq2.status,
+                      r.nvs.status,        r.network.status,    r.memory.status,
+                      r.buzzer.status,     r.waterLower.status, r.waterUpper.status,
+                      r.l298n.status,      r.relays.status};
   r.overall = DiagStatus::PASS;
   for (DiagStatus st : all) {
     if (st == DiagStatus::FAIL) {

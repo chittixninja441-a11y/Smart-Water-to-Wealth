@@ -100,17 +100,21 @@ void main() {
         'network': {'status': 'PASS', 'detail': 'RSSI -58 NTP+Cloud OK'},
         'memory': {'status': 'PASS', 'detail': 'heap 140KB, POWERON'},
         'buzzer': {'status': 'PASS', 'detail': '50ms chirp sent (GPIO23)'},
+        'waterLower': {'status': 'PASS', 'detail': '0% (off=0 on=0)'},
+        'waterUpper': {'status': 'PASS', 'detail': '0% (off=0 on=0)'},
+        'l298n': {'status': 'PASS', 'detail': 'S1=OFF S4=OFF (no FB sensor)'},
+        'relays': {'status': 'PASS', 'detail': 'S3=OFF S5=OFF (no FB sensor)'},
       },
     });
     expect(report.seq, 3);
     expect(report.sourceLabel, 'App Check');
-    expect(report.passCount, 6);
+    expect(report.passCount, 10);
     expect(report.warnCount, 1);
     expect(report.failCount, 0);
     expect(report.buzzerChirped, isTrue);
   });
 
-  testWidgets('SystemHealthCard renders 7 checks and dispatches RUN_DIAG', (
+  testWidgets('SystemHealthCard renders 11 checks and dispatches RUN_DIAG', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(360, 640);
@@ -133,6 +137,10 @@ void main() {
         'network': {'status': 'PASS', 'detail': 'RSSI -55 NTP+Cloud OK'},
         'memory': {'status': 'PASS', 'detail': 'heap 144KB, POWERON'},
         'buzzer': {'status': 'PASS', 'detail': 'Ready (no chirp)'},
+        'waterLower': {'status': 'PASS', 'detail': '0% (off=0 on=0)'},
+        'waterUpper': {'status': 'PASS', 'detail': '0% (off=0 on=0)'},
+        'l298n': {'status': 'PASS', 'detail': 'S1=OFF S4=OFF (no FB sensor)'},
+        'relays': {'status': 'PASS', 'detail': 'S3=OFF S5=OFF (no FB sensor)'},
       },
     });
     final repo = _FakeDiagRepo(
@@ -169,6 +177,8 @@ void main() {
     expect(find.text('System Health'), findsOneWidget);
     expect(find.text('ALL PASS'), findsOneWidget);
     expect(find.text('OLED Display'), findsOneWidget);
+    expect(find.text('Water Lower (D34)'), findsOneWidget);
+    expect(find.text('L298N Motor Driver'), findsOneWidget);
     expect(find.text('Buzzer (BC547)'), findsOneWidget);
     expect(tester.takeException(), isNull);
 

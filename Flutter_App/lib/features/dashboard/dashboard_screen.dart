@@ -274,12 +274,16 @@ class DashboardScreen extends ConsumerWidget {
                     value: (!simMode &&
                             snap.isLive &&
                             (tel?.waterLevel.enabled ?? false))
-                        ? '${tel!.waterLevel.lowerPct}%'
+                        ? (tel!.waterLevel.lowerFault
+                              ? 'FAULT'
+                              : '${tel.waterLevel.lowerPct}%')
                         : '--',
                     sublabel: (!simMode &&
                             snap.isLive &&
                             (tel?.waterLevel.enabled ?? false))
-                        ? 'D34 raw ${tel!.waterLevel.lowerRaw} • ${tel.waterLevel.lockLow ? "DRY-RUN CUTOFF" : "Dry-run OK"}'
+                        ? (tel!.waterLevel.lowerFault
+                              ? 'Signal HIGH while D32 OFF (rawOff ${tel.waterLevel.lowerOffRaw})'
+                              : 'D34 raw ${tel.waterLevel.lowerRaw} • ${tel.waterLevel.lockLow ? "DRY-RUN CUTOFF" : (tel.waterLevel.lowerRaw >= 4080 ? "MAX (check S/+/wet)" : "Dry-run OK")}')
                         : (simMode
                               ? 'Not simulated'
                               : ((tel?.waterLevel.enabled ?? false)
@@ -288,14 +292,16 @@ class DashboardScreen extends ConsumerWidget {
                     icon: Icons.waves_rounded,
                     color: (!simMode &&
                             snap.isLive &&
-                            (tel?.waterLevel.lockLow ?? false))
+                            ((tel?.waterLevel.lowerFault ?? false) ||
+                                (tel?.waterLevel.lockLow ?? false)))
                         ? AppColors.emergency
                         : AppColors.info,
                     badge: (!simMode &&
                             snap.isLive &&
-                            (tel?.waterLevel.enabled ?? false) &&
-                            tel!.waterLevel.lockLow)
-                        ? 'LOW'
+                            (tel?.waterLevel.enabled ?? false))
+                        ? (tel!.waterLevel.lowerFault
+                              ? 'FAULT'
+                              : (tel.waterLevel.lockLow ? 'LOW' : null))
                         : null,
                   ),
                 ),
@@ -306,12 +312,16 @@ class DashboardScreen extends ConsumerWidget {
                     value: (!simMode &&
                             snap.isLive &&
                             (tel?.waterLevel.enabled ?? false))
-                        ? '${tel!.waterLevel.upperPct}%'
+                        ? (tel!.waterLevel.upperFault
+                              ? 'FAULT'
+                              : '${tel.waterLevel.upperPct}%')
                         : '--',
                     sublabel: (!simMode &&
                             snap.isLive &&
                             (tel?.waterLevel.enabled ?? false))
-                        ? 'VP(36) raw ${tel!.waterLevel.upperRaw} • ${tel.waterLevel.lockOverflow ? "OVERFLOW CUTOFF" : "Overflow OK"}'
+                        ? (tel!.waterLevel.upperFault
+                              ? 'Signal HIGH while D32 OFF (rawOff ${tel.waterLevel.upperOffRaw})'
+                              : 'VP(36) raw ${tel.waterLevel.upperRaw} • ${tel.waterLevel.lockOverflow ? "OVERFLOW CUTOFF" : (tel.waterLevel.upperRaw >= 4080 ? "MAX (check S/+/wet)" : "Overflow OK")}')
                         : (simMode
                               ? 'Not simulated'
                               : ((tel?.waterLevel.enabled ?? false)
@@ -320,14 +330,19 @@ class DashboardScreen extends ConsumerWidget {
                     icon: Icons.water_rounded,
                     color: (!simMode &&
                             snap.isLive &&
-                            (tel?.waterLevel.lockOverflow ?? false))
-                        ? AppColors.warning
-                        : AppColors.cyan,
+                            (tel?.waterLevel.upperFault ?? false))
+                        ? AppColors.emergency
+                        : ((!simMode &&
+                                  snap.isLive &&
+                                  (tel?.waterLevel.lockOverflow ?? false))
+                              ? AppColors.warning
+                              : AppColors.cyan),
                     badge: (!simMode &&
                             snap.isLive &&
-                            (tel?.waterLevel.enabled ?? false) &&
-                            tel!.waterLevel.lockOverflow)
-                        ? 'FULL'
+                            (tel?.waterLevel.enabled ?? false))
+                        ? (tel!.waterLevel.upperFault
+                              ? 'FAULT'
+                              : (tel.waterLevel.lockOverflow ? 'FULL' : null))
                         : null,
                   ),
                 ),

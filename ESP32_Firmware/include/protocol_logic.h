@@ -360,6 +360,20 @@ struct DiagInputs {
   bool buzzerChirpBlocked = false;
   bool buzzerSilenced = false;
   uint32_t buzzerSilenceLeftS = 0;
+
+  bool waterEnabled = false;
+  uint16_t waterLowerRaw = 0;
+  uint16_t waterLowerOffRaw = 0;
+  uint8_t waterLowerPct = 0;
+  bool waterLowerFault = false;
+  uint16_t waterUpperRaw = 0;
+  uint16_t waterUpperOffRaw = 0;
+  uint8_t waterUpperPct = 0;
+  bool waterUpperFault = false;
+  bool stage1On = false;
+  bool stage4On = false;
+  bool stage3On = false;
+  bool stage5On = false;
 };
 
 DiagReport evaluateDiagnostics(const DiagInputs& in);

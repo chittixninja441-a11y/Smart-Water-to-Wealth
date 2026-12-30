@@ -265,8 +265,13 @@ void OledManager::drawSensorsPage(const TelemetrySnapshot& snap) {
              simPh, snap.turbidity.simulated ? "SIM" : "SNS");
     u8_->drawStr(0, 41, buf);
     snprintf(buf, sizeof(buf), "L:%u%% %s  U:%u%% %s", snap.waterLevel.lowerPct,
-             snap.waterLevel.lockLow ? "LOW" : "OK", snap.waterLevel.upperPct,
-             snap.waterLevel.lockOverflow ? "FULL" : "OK");
+             snap.waterLevel.lowerFault
+                 ? "FLT"
+                 : (snap.waterLevel.lockLow ? "LOW" : "OK"),
+             snap.waterLevel.upperPct,
+             snap.waterLevel.upperFault
+                 ? "FLT"
+                 : (snap.waterLevel.lockOverflow ? "FULL" : "OK"));
     u8_->drawStr(0, 52, buf);
     snprintf(buf, sizeof(buf), "Pump:%s  %s",
              snap.reported.stage3On ? "ON" : "OFF",

@@ -42,6 +42,10 @@ class DiagReport {
   final DiagCheckItem network;
   final DiagCheckItem memory;
   final DiagCheckItem buzzer;
+  final DiagCheckItem waterLower;
+  final DiagCheckItem waterUpper;
+  final DiagCheckItem l298n;
+  final DiagCheckItem relays;
 
   const DiagReport({
     this.seq = 0,
@@ -60,6 +64,10 @@ class DiagReport {
     this.network = const DiagCheckItem(),
     this.memory = const DiagCheckItem(),
     this.buzzer = const DiagCheckItem(),
+    this.waterLower = const DiagCheckItem(),
+    this.waterUpper = const DiagCheckItem(),
+    this.l298n = const DiagCheckItem(),
+    this.relays = const DiagCheckItem(),
   });
 
   bool get isPass => overall.toUpperCase() == 'PASS';
@@ -84,6 +92,10 @@ class DiagReport {
     network,
     memory,
     buzzer,
+    waterLower,
+    waterUpper,
+    l298n,
+    relays,
   ];
 
   factory DiagReport.fromJson(Map<String, dynamic> json) {
@@ -114,6 +126,10 @@ class DiagReport {
       network: parseCheck('network'),
       memory: parseCheck('memory'),
       buzzer: parseCheck('buzzer'),
+      waterLower: parseCheck('waterLower'),
+      waterUpper: parseCheck('waterUpper'),
+      l298n: parseCheck('l298n'),
+      relays: parseCheck('relays'),
     );
   }
 }

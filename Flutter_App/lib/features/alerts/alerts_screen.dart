@@ -31,11 +31,69 @@ class _AlertsScreenState extends ConsumerState<AlertsScreen> {
     bool matches(AlertItem a) =>
         _filter == 'ALL' || a.level.toUpperCase() == _filter;
 
-    final active = snap.activeAlerts
-        .where((a) => a.active && matches(a))
-        .toList();
+    final derivedWaterAlerts = <AlertItem>[];
+    final wl = snap.telemetry?.waterLevel;
+    if (snap.isLive && wl != null && wl.enabled) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (wl.lowerFault) {
+        derivedWaterAlerts.add(
+          AlertItem(
+            type: 'WATER_LOWER_FAULT',
+            active: true,
+            level: 'CRITICAL',
+            message:
+                'Lower tank (D34) signal stays HIGH while D32 power is OFF (rawOff=${wl.lowerOffRaw}). Check S/+/GND wiring.',
+            value: wl.lowerOffRaw.toDouble(),
+            sinceMs: nowMs,
+          ),
+        );
+      } else if (wl.lowerRaw >= 4080) {
+        derivedWaterAlerts.add(
+          AlertItem(
+            type: 'WATER_LOWER_MAX',
+            active: true,
+            level: 'WARNING',
+            message:
+                'Lower tank (D34) saturated at MAX (raw=${wl.lowerRaw}). If sensor is dry, check S/+ swap, GND, or moisture.',
+            value: wl.lowerRaw.toDouble(),
+            sinceMs: nowMs,
+          ),
+        );
+      }
+      if (wl.upperFault) {
+        derivedWaterAlerts.add(
+          AlertItem(
+            type: 'WATER_UPPER_FAULT',
+            active: true,
+            level: 'CRITICAL',
+            message:
+                'Upper tank (VP/GPIO36) signal stays HIGH while D32 power is OFF (rawOff=${wl.upperOffRaw}). Check S/+/GND wiring.',
+            value: wl.upperOffRaw.toDouble(),
+            sinceMs: nowMs,
+          ),
+        );
+      } else if (wl.upperRaw >= 4080) {
+        derivedWaterAlerts.add(
+          AlertItem(
+            type: 'WATER_UPPER_MAX',
+            active: true,
+            level: 'WARNING',
+            message:
+                'Upper tank (VP/GPIO36) saturated at MAX (raw=${wl.upperRaw}). If sensor is dry, check S/+ swap, GND, or moisture.',
+            value: wl.upperRaw.toDouble(),
+            sinceMs: nowMs,
+          ),
+        );
+      }
+    }
+
+    final allActive = [
+      ...derivedWaterAlerts,
+      ...snap.activeAlerts.where((a) => a.active),
+    ];
+    final active = allActive.where(matches).toList();
     final history = snap.alertLog.where(matches).toList();
-    final allActiveCount = snap.activeAlerts.where((a) => a.active).length;
+    final allActiveCount = allActive.length;
 
     const filters = [
       ('ALL', 'All'),

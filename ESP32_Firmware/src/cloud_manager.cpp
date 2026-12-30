@@ -81,9 +81,13 @@ void writeTelemetryJson(const TelemetrySnapshot& s, uint32_t publishSeq,
   wl["upperPct"] = s.waterLevel.upperPct;
   wl["lowerRaw"] = s.waterLevel.lowerRaw;
   wl["upperRaw"] = s.waterLevel.upperRaw;
+  wl["lowerOffRaw"] = s.waterLevel.lowerOffRaw;
+  wl["upperOffRaw"] = s.waterLevel.upperOffRaw;
   wl["state"] = toString(s.waterLevel.state);
   wl["lockLow"] = s.waterLevel.lockLow;
   wl["lockOverflow"] = s.waterLevel.lockOverflow;
+  wl["lowerFault"] = s.waterLevel.lowerFault;
+  wl["upperFault"] = s.waterLevel.upperFault;
 
   JsonObject net = obj["net"].to<JsonObject>();
   net["rssi"] = s.net.rssi;
@@ -185,6 +189,10 @@ void writeDiagJson(const DiagReport& d, JsonObject obj) {
   putCheck("network", d.network);
   putCheck("memory", d.memory);
   putCheck("buzzer", d.buzzer);
+  putCheck("waterLower", d.waterLower);
+  putCheck("waterUpper", d.waterUpper);
+  putCheck("l298n", d.l298n);
+  putCheck("relays", d.relays);
 }
 
 void writeEmergencyJson(const EmergencyState& e, JsonObject obj) {

@@ -353,14 +353,18 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                           if (snap.isLive &&
                               (snap.telemetry?.waterLevel.enabled ?? false))
                             StatusPill(
-                              label:
-                                  'L:${snap.telemetry!.waterLevel.lowerPct}%  U:${snap.telemetry!.waterLevel.upperPct}% • ${snap.telemetry!.waterLevel.stateLabel}',
-                              color: snap.telemetry!.waterLevel.lockLow
+                              label: snap.telemetry!.waterLevel.hasFault
+                                  ? 'Water sensor FAULT — check wiring'
+                                  : 'L:${snap.telemetry!.waterLevel.lowerPct}%  U:${snap.telemetry!.waterLevel.upperPct}% • ${snap.telemetry!.waterLevel.stateLabel}',
+                              color: (snap.telemetry!.waterLevel.hasFault ||
+                                      snap.telemetry!.waterLevel.lockLow)
                                   ? AppColors.emergency
                                   : (snap.telemetry!.waterLevel.lockOverflow
                                         ? AppColors.warning
                                         : AppColors.cyan),
-                              icon: Icons.waves_rounded,
+                              icon: snap.telemetry!.waterLevel.hasFault
+                                  ? Icons.error_outline_rounded
+                                  : Icons.waves_rounded,
                               compact: true,
                             ),
                         ],

@@ -156,6 +156,10 @@ struct DiagReport {
   DiagCheckItem network;
   DiagCheckItem memory;
   DiagCheckItem buzzer;
+  DiagCheckItem waterLower;
+  DiagCheckItem waterUpper;
+  DiagCheckItem l298n;
+  DiagCheckItem relays;
 };
 
 enum class BuzzerTestPattern : uint8_t {
@@ -286,11 +290,15 @@ struct WaterLevelReading {
   bool enabled = false;
   uint16_t lowerRaw = 0;
   uint16_t upperRaw = 0;
+  uint16_t lowerOffRaw = 0;
+  uint16_t upperOffRaw = 0;
   uint8_t lowerPct = 0;
   uint8_t upperPct = 0;
   WaterLevelState state = WaterLevelState::IDLE_WAIT;
   bool lockLow = false;
   bool lockOverflow = false;
+  bool lowerFault = false;
+  bool upperFault = false;
 };
 
 struct NetworkInfo {

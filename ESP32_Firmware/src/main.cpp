@@ -107,7 +107,13 @@ uint16_t readMedian5Adc(uint8_t pin) {
 }
 
 WaterLevelDecision sampleWaterLevelNow(uint32_t nowMs) {
+  uint16_t lowerOffRaw = 0;
+  uint16_t upperOffRaw = 0;
   if (Pins::WATER_POWER_PIN >= 0) {
+    digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), LOW);
+    delay(2);
+    lowerOffRaw = readMedian5Adc(Pins::WATER_LOWER_ADC_PIN);
+    upperOffRaw = readMedian5Adc(Pins::WATER_UPPER_ADC_PIN);
     digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), HIGH);
     delay(WATER_PULSE_SETTLE_MS);
   }
@@ -123,9 +129,15 @@ WaterLevelDecision sampleWaterLevelNow(uint32_t nowMs) {
   gWaterReading.enabled = true;
   gWaterReading.lowerRaw = lowerRaw;
   gWaterReading.upperRaw = upperRaw;
+  gWaterReading.lowerOffRaw = lowerOffRaw;
+  gWaterReading.upperOffRaw = upperOffRaw;
   gWaterReading.lowerPct = wl.lowerPct;
   gWaterReading.upperPct = wl.upperPct;
   gWaterReading.state = wl.state;
+  gWaterReading.lowerFault =
+      (Pins::WATER_POWER_PIN >= 0) && (lowerOffRaw > 1500u);
+  gWaterReading.upperFault =
+      (Pins::WATER_POWER_PIN >= 0) && (upperOffRaw > 1500u);
   gWaterReading.lockLow =
       wl.lockLowWater || wl.lowerPct <= 25u || wl.state == WaterLevelState::LOCK_LOW_WATER;
   gWaterReading.lockOverflow =
@@ -274,6 +286,23 @@ void runSelfDiagnostics(DiagSource source, bool chirpBuzzer, uint32_t nowMs) {
     }
   }
 
+#if WATER_LEVEL_SENSORS_ENABLED
+  sampleWaterLevelNow(nowMs);
+  in.waterEnabled = true;
+  in.waterLowerRaw = gWaterReading.lowerRaw;
+  in.waterLowerOffRaw = gWaterReading.lowerOffRaw;
+  in.waterLowerPct = gWaterReading.lowerPct;
+  in.waterLowerFault = gWaterReading.lowerFault;
+  in.waterUpperRaw = gWaterReading.upperRaw;
+  in.waterUpperOffRaw = gWaterReading.upperOffRaw;
+  in.waterUpperPct = gWaterReading.upperPct;
+  in.waterUpperFault = gWaterReading.upperFault;
+#endif
+  in.stage1On = gMotors.stage1().isOn();
+  in.stage4On = gMotors.stage4().isOn();
+  in.stage3On = gRelays.pump().isOn();
+  in.stage5On = gRelays.heatLed().isOn();
+
   gDiag = evaluateDiagnostics(in);
   Serial.printf("[DIAG] #%lu (%s) overall=%s\n",
                 static_cast<unsigned long>(gDiag.seq), toString(gDiag.source),
@@ -285,6 +314,10 @@ void runSelfDiagnostics(DiagSource source, bool chirpBuzzer, uint32_t nowMs) {
   Serial.printf("  Network: %-4s | %s\n", toString(gDiag.network.status), gDiag.network.detail);
   Serial.printf("  Memory : %-4s | %s\n", toString(gDiag.memory.status), gDiag.memory.detail);
   Serial.printf("  Buzzer : %-4s | %s\n", toString(gDiag.buzzer.status), gDiag.buzzer.detail);
+  Serial.printf("  WaterL : %-4s | %s\n", toString(gDiag.waterLower.status), gDiag.waterLower.detail);
+  Serial.printf("  WaterU : %-4s | %s\n", toString(gDiag.waterUpper.status), gDiag.waterUpper.detail);
+  Serial.printf("  L298N  : %-4s | %s\n", toString(gDiag.l298n.status), gDiag.l298n.detail);
+  Serial.printf("  Relays : %-4s | %s\n", toString(gDiag.relays.status), gDiag.relays.detail);
 
   gShared.markDiagDirty();
   publishSnapshotNow(nowMs);
@@ -315,11 +348,13 @@ void printSerialStatus() {
                 gDht.reading().humidity, toString(gDht.reading().state),
                 gTurbidity.reading().ntu);
 #if WATER_LEVEL_SENSORS_ENABLED
-  Serial.printf("Water: L=%u%%(raw=%u%s) U=%u%%(raw=%u%s) | %s\n",
+  Serial.printf("Water: L=%u%%(raw=%u,off=%u%s) U=%u%%(raw=%u,off=%u%s) | %s\n",
                 gWaterReading.lowerPct, gWaterReading.lowerRaw,
-                gWaterReading.lockLow ? ",LOW" : "", gWaterReading.upperPct,
-                gWaterReading.upperRaw,
-                gWaterReading.lockOverflow ? ",FULL" : "",
+                gWaterReading.lowerOffRaw,
+                gWaterReading.lowerFault ? ",FAULT" : (gWaterReading.lockLow ? ",LOW" : ""),
+                gWaterReading.upperPct, gWaterReading.upperRaw,
+                gWaterReading.upperOffRaw,
+                gWaterReading.upperFault ? ",FAULT" : (gWaterReading.lockOverflow ? ",FULL" : ""),
                 toString(gWaterReading.state));
 #else
   Serial.println("Water: DISABLED (WATER_LEVEL_SENSORS_ENABLED=0)");
@@ -371,14 +406,24 @@ void handleSerialCommand(char* line) {
     Serial.printf("[WATER] Pins: Lower=D%u(GPIO%u) Upper=VP(GPIO%u) Power=D%d\n",
                   Pins::WATER_LOWER_ADC_PIN, Pins::WATER_LOWER_ADC_PIN,
                   Pins::WATER_UPPER_ADC_PIN, Pins::WATER_POWER_PIN);
-    Serial.printf("[WATER] Lower: raw=%u -> %u%% (dry=%u wet=%u) %s\n",
-                  gWaterReading.lowerRaw, gWaterReading.lowerPct,
-                  WATER_LOWER_DRY_RAW, WATER_LOWER_WET_RAW,
-                  gWaterReading.lockLow ? "[LOW/DRY]" : "[OK]");
-    Serial.printf("[WATER] Upper: raw=%u -> %u%% (dry=%u wet=%u) %s\n",
-                  gWaterReading.upperRaw, gWaterReading.upperPct,
-                  WATER_UPPER_DRY_RAW, WATER_UPPER_WET_RAW,
-                  gWaterReading.lockOverflow ? "[FULL/OVF]" : "[OK]");
+    Serial.printf("[WATER] Lower: off=%u on=%u -> %u%% (dry=%u wet=%u) %s\n",
+                  gWaterReading.lowerOffRaw, gWaterReading.lowerRaw,
+                  gWaterReading.lowerPct, WATER_LOWER_DRY_RAW,
+                  WATER_LOWER_WET_RAW,
+                  gWaterReading.lowerFault
+                      ? "[FAULT:SIGNAL_HIGH_OFF]"
+                      : (gWaterReading.lowerRaw >= 4080u
+                             ? "[MAX:CHECK_WIRING_OR_WET]"
+                             : (gWaterReading.lockLow ? "[LOW/DRY]" : "[OK]")));
+    Serial.printf("[WATER] Upper: off=%u on=%u -> %u%% (dry=%u wet=%u) %s\n",
+                  gWaterReading.upperOffRaw, gWaterReading.upperRaw,
+                  gWaterReading.upperPct, WATER_UPPER_DRY_RAW,
+                  WATER_UPPER_WET_RAW,
+                  gWaterReading.upperFault
+                      ? "[FAULT:SIGNAL_HIGH_OFF]"
+                      : (gWaterReading.upperRaw >= 4080u
+                             ? "[MAX:CHECK_WIRING_OR_FULL]"
+                             : (gWaterReading.lockOverflow ? "[FULL/OVF]" : "[OK]")));
     Serial.printf("[WATER] State: %s | Pump: %s\n",
                   toString(gWaterReading.state),
                   gRelays.pump().isOn() ? "ON" : "OFF");
