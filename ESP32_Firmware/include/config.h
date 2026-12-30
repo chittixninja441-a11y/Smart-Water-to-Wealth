@@ -62,10 +62,11 @@ inline constexpr uint8_t kBuzzerOffLevel = BUZZER_GPIO_ACTIVE_HIGH ? 0 : 1;
 #define TURBIDITY_SOURCE_SENSOR 0
 #endif
 
-// Stage 3 dual-tank water level sensors (0 = disabled / zero RAM & Flash cost
-// until Lower GPIO34 + Upper GPIO36 + pulsed GPIO32 are physically wired).
+// Stage 3 dual-tank water level sensors (Lower D34/GPIO34 + Upper VP/GPIO36 +
+// shared anti-corrosion pulsed 3.3V on D32/GPIO32). Calibrate dry/wet raw via
+// Serial 'water' command once probes are mounted in the tanks.
 #ifndef WATER_LEVEL_SENSORS_ENABLED
-#define WATER_LEVEL_SENSORS_ENABLED 0
+#define WATER_LEVEL_SENSORS_ENABLED 1
 #endif
 #ifndef WATER_LOWER_DRY_RAW
 #define WATER_LOWER_DRY_RAW 100u

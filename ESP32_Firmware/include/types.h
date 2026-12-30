@@ -31,6 +31,14 @@ enum class DhtState : uint8_t {
   FAULT = 2,
 };
 
+enum class WaterLevelState : uint8_t {
+  IDLE_WAIT = 0,
+  PUMPING = 1,
+  DRAIN_WAIT = 2,
+  LOCK_LOW_WATER = 3,
+  LOCK_OVERFLOW = 4,
+};
+
 enum class CloudState : uint8_t {
   DISCONNECTED = 0,
   CONNECTING = 1,
@@ -274,6 +282,17 @@ struct TurbidityReading {
   char source[16] = "SIMULATION";
 };
 
+struct WaterLevelReading {
+  bool enabled = false;
+  uint16_t lowerRaw = 0;
+  uint16_t upperRaw = 0;
+  uint8_t lowerPct = 0;
+  uint8_t upperPct = 0;
+  WaterLevelState state = WaterLevelState::IDLE_WAIT;
+  bool lockLow = false;
+  bool lockOverflow = false;
+};
+
 struct NetworkInfo {
   int32_t rssi = 0;
   ConnectionMode mode = ConnectionMode::HYBRID;
@@ -407,6 +426,7 @@ struct TelemetrySnapshot {
   GasReading gas;
   DhtReading dht;
   TurbidityReading turbidity;
+  WaterLevelReading waterLevel;
   NetworkInfo net;
   uint32_t heap = 0;
   ReportedState reported;
@@ -462,6 +482,17 @@ inline const char* toString(DhtState s) {
     case DhtState::FAULT: return "FAULT";
   }
   return "NORMAL";
+}
+
+inline const char* toString(WaterLevelState s) {
+  switch (s) {
+    case WaterLevelState::IDLE_WAIT: return "IDLE_WAIT";
+    case WaterLevelState::PUMPING: return "PUMPING";
+    case WaterLevelState::DRAIN_WAIT: return "DRAIN_WAIT";
+    case WaterLevelState::LOCK_LOW_WATER: return "LOCK_LOW_WATER";
+    case WaterLevelState::LOCK_OVERFLOW: return "LOCK_OVERFLOW";
+  }
+  return "IDLE_WAIT";
 }
 
 inline const char* toString(CloudState s) {

@@ -340,11 +340,30 @@ class _ControlsScreenState extends ConsumerState<ControlsScreen> {
                       ),
                     ] else if (n == 3) ...[
                       const SizedBox(height: 8),
-                      const StatusPill(
-                        label: 'Relay ON/OFF (fixed speed — no PWM)',
-                        color: AppColors.info,
-                        icon: Icons.bolt_rounded,
-                        compact: true,
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          const StatusPill(
+                            label: 'Relay ON/OFF (fixed speed — no PWM)',
+                            color: AppColors.info,
+                            icon: Icons.bolt_rounded,
+                            compact: true,
+                          ),
+                          if (snap.isLive &&
+                              (snap.telemetry?.waterLevel.enabled ?? false))
+                            StatusPill(
+                              label:
+                                  'L:${snap.telemetry!.waterLevel.lowerPct}%  U:${snap.telemetry!.waterLevel.upperPct}% • ${snap.telemetry!.waterLevel.stateLabel}',
+                              color: snap.telemetry!.waterLevel.lockLow
+                                  ? AppColors.emergency
+                                  : (snap.telemetry!.waterLevel.lockOverflow
+                                        ? AppColors.warning
+                                        : AppColors.cyan),
+                              icon: Icons.waves_rounded,
+                              compact: true,
+                            ),
+                        ],
                       ),
                     ],
                     if (ack != null && !ack.isExecuted) ...[

@@ -262,6 +262,13 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
               ],
             ),
             const SizedBox(height: 12),
+            if (!simMode) ...[
+              _DualTankWaterCard(
+                waterLevel: tel?.waterLevel ?? const WaterLevelReading(),
+                isLive: snap.isLive,
+              ),
+              const SizedBox(height: 12),
+            ],
             if (useGrid)
               Column(
                 children: [
@@ -294,6 +301,157 @@ class _LiveMonitoringScreenState extends ConsumerState<LiveMonitoringScreen> {
           ],
         );
       },
+    );
+  }
+}
+
+class _DualTankWaterCard extends StatelessWidget {
+  final WaterLevelReading waterLevel;
+  final bool isLive;
+
+  const _DualTankWaterCard({
+    required this.waterLevel,
+    required this.isLive,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final active = isLive && waterLevel.enabled;
+    final stateColor = !active
+        ? AppColors.darkTextMuted
+        : (waterLevel.lockLow
+              ? AppColors.emergency
+              : (waterLevel.lockOverflow
+                    ? AppColors.warning
+                    : (waterLevel.state == 'PUMPING'
+                          ? AppColors.running
+                          : AppColors.info)));
+
+    Widget tankBar({
+      required String label,
+      required String pinLabel,
+      required int pct,
+      required int raw,
+      required bool alert,
+      required String alertText,
+      required Color barColor,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '$label ($pinLabel)',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                active ? '$pct%  •  raw $raw' : '--',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: alert && active ? barColor : AppColors.darkTextMuted,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: active ? (pct / 100.0).clamp(0.0, 1.0) : 0.0,
+              minHeight: 10,
+              backgroundColor: barColor.withValues(alpha: 0.14),
+              valueColor: AlwaysStoppedAnimation<Color>(barColor),
+            ),
+          ),
+          if (active && alert) ...[
+            const SizedBox(height: 4),
+            Text(
+              alertText,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: barColor,
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    return SectionCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.waves_rounded, color: AppColors.info, size: 20),
+                  SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Stage 3 Dual-Tank Water Level',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              StatusPill(
+                label: !isLive
+                    ? 'OFFLINE'
+                    : (waterLevel.enabled ? waterLevel.stateLabel : 'DISABLED'),
+                color: stateColor,
+                compact: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          tankBar(
+            label: 'Lower Tank (Dry-Run)',
+            pinLabel: 'D34 / GPIO34',
+            pct: waterLevel.lowerPct,
+            raw: waterLevel.lowerRaw,
+            alert: waterLevel.lockLow,
+            alertText: 'Low water detected — Stage 3 pump cutoff active',
+            barColor: waterLevel.lockLow ? AppColors.emergency : AppColors.info,
+          ),
+          const SizedBox(height: 12),
+          tankBar(
+            label: 'Upper Tank (Overflow)',
+            pinLabel: 'VP / GPIO36',
+            pct: waterLevel.upperPct,
+            raw: waterLevel.upperRaw,
+            alert: waterLevel.lockOverflow,
+            alertText: 'Tank full / overflow risk — Stage 3 pump cutoff active',
+            barColor: waterLevel.lockOverflow
+                ? AppColors.warning
+                : AppColors.cyan,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Pulsed 3.3V anti-corrosion supply on D32 (GPIO32). Run "water" on Serial CLI to calibrate dry/wet raw thresholds.',
+            style: TextStyle(fontSize: 11, color: AppColors.darkTextMuted),
+          ),
+        ],
+      ),
     );
   }
 }

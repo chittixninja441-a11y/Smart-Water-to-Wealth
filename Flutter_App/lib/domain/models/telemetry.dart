@@ -96,6 +96,58 @@ class TurbidityReading {
   }
 }
 
+class WaterLevelReading {
+  final bool enabled;
+  final int lowerPct;
+  final int upperPct;
+  final int lowerRaw;
+  final int upperRaw;
+  final String state; // IDLE_WAIT | PUMPING | DRAIN_WAIT | LOCK_LOW_WATER | LOCK_OVERFLOW
+  final bool lockLow;
+  final bool lockOverflow;
+
+  const WaterLevelReading({
+    this.enabled = false,
+    this.lowerPct = 0,
+    this.upperPct = 0,
+    this.lowerRaw = 0,
+    this.upperRaw = 0,
+    this.state = 'IDLE_WAIT',
+    this.lockLow = false,
+    this.lockOverflow = false,
+  });
+
+  bool get isLocked => lockLow || lockOverflow;
+
+  String get stateLabel {
+    switch (state.toUpperCase()) {
+      case 'PUMPING':
+        return 'PUMPING';
+      case 'DRAIN_WAIT':
+        return 'COOLDOWN';
+      case 'LOCK_LOW_WATER':
+        return 'DRY-RUN LOCK';
+      case 'LOCK_OVERFLOW':
+        return 'OVERFLOW LOCK';
+      default:
+        return 'READY';
+    }
+  }
+
+  factory WaterLevelReading.fromJson(Map<String, dynamic> json) {
+    return WaterLevelReading(
+      enabled: asBool(json['enabled'], false),
+      lowerPct: asInt(json['lowerPct'], 0).clamp(0, 100),
+      upperPct: asInt(json['upperPct'], 0).clamp(0, 100),
+      lowerRaw: asInt(json['lowerRaw'], 0),
+      upperRaw: asInt(json['upperRaw'], 0),
+      state: (json['state'] ?? 'IDLE_WAIT').toString().toUpperCase(),
+      lockLow: asBool(json['lockLow'], false),
+      lockOverflow: asBool(json['lockOverflow'], false),
+    );
+  }
+}
+
 class NetReading {
   final int rssi;
   final String mode;
@@ -129,6 +181,7 @@ class Telemetry {
   final GasReading gas;
   final DhtReading dht;
   final TurbidityReading turbidity;
+  final WaterLevelReading waterLevel;
   final NetReading net;
   final int heap;
   final DateTime receivedAt;
@@ -140,6 +193,7 @@ class Telemetry {
     this.gas = const GasReading(),
     this.dht = const DhtReading(),
     this.turbidity = const TurbidityReading(),
+    this.waterLevel = const WaterLevelReading(),
     this.net = const NetReading(),
     this.heap = 0,
     required this.receivedAt,
@@ -163,6 +217,7 @@ class Telemetry {
       gas: GasReading.fromJson(asStringMap(json['gas'])),
       dht: DhtReading.fromJson(asStringMap(json['dht'])),
       turbidity: TurbidityReading.fromJson(asStringMap(json['turbidity'])),
+      waterLevel: WaterLevelReading.fromJson(asStringMap(json['waterLevel'])),
       net: NetReading.fromJson(asStringMap(json['net'])),
       heap: asInt(json['heap'], 0),
       receivedAt: receivedAt ?? DateTime.now(),
@@ -178,6 +233,8 @@ class TelemetrySample {
   final double? tempC;
   final double? humidity;
   final double? turbidityNtu;
+  final double? lowerWaterPct;
+  final double? upperWaterPct;
   final bool gasFault;
   final bool dhtFault;
   final bool turbiditySimulated;
@@ -189,6 +246,8 @@ class TelemetrySample {
     this.tempC,
     this.humidity,
     this.turbidityNtu,
+    this.lowerWaterPct,
+    this.upperWaterPct,
     this.gasFault = false,
     this.dhtFault = false,
     this.turbiditySimulated = true,
@@ -202,6 +261,12 @@ class TelemetrySample {
       tempC: t.dht.isFault ? null : t.dht.tempC,
       humidity: t.dht.isFault ? null : t.dht.humidity,
       turbidityNtu: t.turbidity.ntu,
+      lowerWaterPct: t.waterLevel.enabled
+          ? t.waterLevel.lowerPct.toDouble()
+          : null,
+      upperWaterPct: t.waterLevel.enabled
+          ? t.waterLevel.upperPct.toDouble()
+          : null,
       gasFault: t.gas.isFault,
       dhtFault: t.dht.isFault,
       turbiditySimulated: t.turbidity.isSimulated,

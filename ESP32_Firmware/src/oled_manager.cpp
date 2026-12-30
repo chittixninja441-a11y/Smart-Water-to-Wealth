@@ -245,8 +245,36 @@ void OledManager::drawStagesPage(const TelemetrySnapshot& snap) {
 
 void OledManager::drawSensorsPage(const TelemetrySnapshot& snap) {
   drawHeader("SENSORS", snap);
+  char buf[36];
+  float simPh = 7.2f - ((snap.turbidity.ntu - 5.0f) / 75.0f) * 1.4f;
+  if (simPh < 5.5f) simPh = 5.5f;
+  if (simPh > 7.6f) simPh = 7.6f;
+  if (snap.waterLevel.enabled) {
+    u8_->setFont(u8g2_font_5x8_tf);
+    snprintf(buf, sizeof(buf), "MQ2:%u (%.1f%%) %s", snap.gas.raw,
+             snap.gas.pct, toString(snap.gas.state));
+    u8_->drawStr(0, 21, buf);
+    if (snap.dht.ok) {
+      snprintf(buf, sizeof(buf), "T:%.1fC  H:%.0f%%", snap.dht.tempC,
+               snap.dht.humidity);
+    } else {
+      snprintf(buf, sizeof(buf), "DHT: %s", toString(snap.dht.state));
+    }
+    u8_->drawStr(0, 31, buf);
+    snprintf(buf, sizeof(buf), "NTU:%.0f pH:%.1f [%s]", snap.turbidity.ntu,
+             simPh, snap.turbidity.simulated ? "SIM" : "SNS");
+    u8_->drawStr(0, 41, buf);
+    snprintf(buf, sizeof(buf), "L:%u%% %s  U:%u%% %s", snap.waterLevel.lowerPct,
+             snap.waterLevel.lockLow ? "LOW" : "OK", snap.waterLevel.upperPct,
+             snap.waterLevel.lockOverflow ? "FULL" : "OK");
+    u8_->drawStr(0, 52, buf);
+    snprintf(buf, sizeof(buf), "Pump:%s  %s",
+             snap.reported.stage3On ? "ON" : "OFF",
+             toString(snap.waterLevel.state));
+    u8_->drawStr(0, 62, buf);
+    return;
+  }
   u8_->setFont(u8g2_font_6x10_tf);
-  char buf[32];
   snprintf(buf, sizeof(buf), "MQ2: %u (%.1f%%)", snap.gas.raw, snap.gas.pct);
   u8_->drawStr(0, 23, buf);
   snprintf(buf, sizeof(buf), "Gas: %s", toString(snap.gas.state));
@@ -258,9 +286,6 @@ void OledManager::drawSensorsPage(const TelemetrySnapshot& snap) {
     snprintf(buf, sizeof(buf), "DHT: %s", toString(snap.dht.state));
   }
   u8_->drawStr(0, 46, buf);
-  float simPh = 7.2f - ((snap.turbidity.ntu - 5.0f) / 75.0f) * 1.4f;
-  if (simPh < 5.5f) simPh = 5.5f;
-  if (simPh > 7.6f) simPh = 7.6f;
   snprintf(buf, sizeof(buf), "NTU:%.0f pH:%.1f [%s]", snap.turbidity.ntu,
            simPh, snap.turbidity.simulated ? "SIM" : "SNS");
   u8_->drawStr(0, 59, buf);

@@ -89,6 +89,7 @@ bool gGasAlarm = false;
 bool gTempAlarm = false;
 #if WATER_LEVEL_SENSORS_ENABLED
 DualTankWaterLogic gWaterLevel;
+WaterLevelReading gWaterReading;
 uint32_t gLastWaterSampleMs = 0;
 uint16_t readMedian5Adc(uint8_t pin) {
   uint16_t v[5];
@@ -103,6 +104,33 @@ uint16_t readMedian5Adc(uint8_t pin) {
     }
   }
   return v[2];
+}
+
+WaterLevelDecision sampleWaterLevelNow(uint32_t nowMs) {
+  if (Pins::WATER_POWER_PIN >= 0) {
+    digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), HIGH);
+    delay(WATER_PULSE_SETTLE_MS);
+  }
+  const uint16_t lowerRaw = readMedian5Adc(Pins::WATER_LOWER_ADC_PIN);
+  const uint16_t upperRaw = readMedian5Adc(Pins::WATER_UPPER_ADC_PIN);
+  if (Pins::WATER_POWER_PIN >= 0) {
+    digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), LOW);
+  }
+  const bool safetyLocked =
+      gSafety.logic().currentLock(gGasAlarm, gTempAlarm) != SafetyLock::NONE;
+  const WaterLevelDecision wl = gWaterLevel.update(
+      lowerRaw, upperRaw, gRelays.pump().isOn(), safetyLocked, nowMs);
+  gWaterReading.enabled = true;
+  gWaterReading.lowerRaw = lowerRaw;
+  gWaterReading.upperRaw = upperRaw;
+  gWaterReading.lowerPct = wl.lowerPct;
+  gWaterReading.upperPct = wl.upperPct;
+  gWaterReading.state = wl.state;
+  gWaterReading.lockLow =
+      wl.lockLowWater || wl.lowerPct <= 25u || wl.state == WaterLevelState::LOCK_LOW_WATER;
+  gWaterReading.lockOverflow =
+      wl.lockOverflow || wl.upperPct >= 80u || wl.state == WaterLevelState::LOCK_OVERFLOW;
+  return wl;
 }
 #endif
 
@@ -124,6 +152,11 @@ void publishSnapshotNow(uint32_t nowMs) {
   snap.gas = gMq2.reading();
   snap.dht = gDht.reading();
   snap.turbidity = gTurbidity.reading();
+#if WATER_LEVEL_SENSORS_ENABLED
+  snap.waterLevel = gWaterReading;
+#else
+  snap.waterLevel = WaterLevelReading{};
+#endif
 
   snap.net.rssi = gWifi.rssi();
   snap.net.mode = gSettings.connectionMode;
@@ -281,6 +314,16 @@ void printSerialStatus() {
                 toString(gMq2.reading().state), gDht.reading().tempC,
                 gDht.reading().humidity, toString(gDht.reading().state),
                 gTurbidity.reading().ntu);
+#if WATER_LEVEL_SENSORS_ENABLED
+  Serial.printf("Water: L=%u%%(raw=%u%s) U=%u%%(raw=%u%s) | %s\n",
+                gWaterReading.lowerPct, gWaterReading.lowerRaw,
+                gWaterReading.lockLow ? ",LOW" : "", gWaterReading.upperPct,
+                gWaterReading.upperRaw,
+                gWaterReading.lockOverflow ? ",FULL" : "",
+                toString(gWaterReading.state));
+#else
+  Serial.println("Water: DISABLED (WATER_LEVEL_SENSORS_ENABLED=0)");
+#endif
   Serial.printf("Outputs: S1=%s S3=%s S4=%s S5=%s | Lock=%s | Rev=%lu\n",
                 gReported.stage1On ? "ON" : "OFF",
                 gReported.stage3On ? "ON" : "OFF",
@@ -288,7 +331,7 @@ void printSerialStatus() {
                 gReported.stage5On ? "ON" : "OFF",
                 toString(gSafety.logic().currentLock(gGasAlarm, gTempAlarm)),
                 static_cast<unsigned long>(gReported.revision));
-  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | diag [chirp] | fb [name] [1-5] | status | factory-reset CONFIRM");
+  Serial.println("Commands: wifi <ssid> <pass> | cloud <apiKey> <dbUrl> <email> <pass> <deviceId> | mode <local|hybrid|cloud> | pin <digits> | diag [chirp] | fb [name] [1-5] | water | status | factory-reset CONFIRM");
 }
 
 void handleSerialCommand(char* line) {
@@ -322,6 +365,26 @@ void handleSerialCommand(char* line) {
     gOled.showFeedbackReaction(name, static_cast<uint8_t>(rating), millis(), 8000u);
     gBuzzer.playThankYou(millis());
     Serial.printf("[CLI] OLED feedback popup triggered: '%s' (%d/5) for 8s\n", name, rating);
+  } else if (strEq(argv[0], "water")) {
+#if WATER_LEVEL_SENSORS_ENABLED
+    sampleWaterLevelNow(millis());
+    Serial.printf("[WATER] Pins: Lower=D%u(GPIO%u) Upper=VP(GPIO%u) Power=D%d\n",
+                  Pins::WATER_LOWER_ADC_PIN, Pins::WATER_LOWER_ADC_PIN,
+                  Pins::WATER_UPPER_ADC_PIN, Pins::WATER_POWER_PIN);
+    Serial.printf("[WATER] Lower: raw=%u -> %u%% (dry=%u wet=%u) %s\n",
+                  gWaterReading.lowerRaw, gWaterReading.lowerPct,
+                  WATER_LOWER_DRY_RAW, WATER_LOWER_WET_RAW,
+                  gWaterReading.lockLow ? "[LOW/DRY]" : "[OK]");
+    Serial.printf("[WATER] Upper: raw=%u -> %u%% (dry=%u wet=%u) %s\n",
+                  gWaterReading.upperRaw, gWaterReading.upperPct,
+                  WATER_UPPER_DRY_RAW, WATER_UPPER_WET_RAW,
+                  gWaterReading.lockOverflow ? "[FULL/OVF]" : "[OK]");
+    Serial.printf("[WATER] State: %s | Pump: %s\n",
+                  toString(gWaterReading.state),
+                  gRelays.pump().isOn() ? "ON" : "OFF");
+#else
+    Serial.println("[WATER] Disabled (WATER_LEVEL_SENSORS_ENABLED=0)");
+#endif
   } else if (strEq(argv[0], "wifi")) {
     if (argc < 2) {
       Serial.println("[CLI] Usage: wifi <ssid> <pass>");
@@ -460,6 +523,7 @@ void setup() {
   wlCfg.upperDryRaw = WATER_UPPER_DRY_RAW;
   wlCfg.upperWetRaw = WATER_UPPER_WET_RAW;
   gWaterLevel.reset(wlCfg);
+  gWaterReading.enabled = true;
 #endif
 
   // 4. Crash-loop safe mode check
@@ -547,26 +611,15 @@ void loop() {
   if (static_cast<uint32_t>(nowMs - gLastWaterSampleMs) >=
       WATER_SAMPLE_INTERVAL_MS) {
     gLastWaterSampleMs = nowMs;
-    if (Pins::WATER_POWER_PIN >= 0) {
-      digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), HIGH);
-      delay(WATER_PULSE_SETTLE_MS);
-    }
-    const uint16_t lowerRaw = readMedian5Adc(Pins::WATER_LOWER_ADC_PIN);
-    const uint16_t upperRaw = readMedian5Adc(Pins::WATER_UPPER_ADC_PIN);
-    if (Pins::WATER_POWER_PIN >= 0) {
-      digitalWrite(static_cast<uint8_t>(Pins::WATER_POWER_PIN), LOW);
-    }
-    const bool safetyLocked =
-        gSafety.logic().currentLock(gGasAlarm, gTempAlarm) != SafetyLock::NONE;
-    const WaterLevelDecision wl = gWaterLevel.update(
-        lowerRaw, upperRaw, gRelays.pump().isOn(), safetyLocked, millis());
+    const WaterLevelDecision wl = sampleWaterLevelNow(millis());
     if (wl.stopNow && gRelays.pump().isOn()) {
       gRelays.pump().forceOff(millis());
       gReported.stage3On = false;
       gReported.revision++;
       gShared.markReportedDirty();
-      Serial.printf("[WATER] Pump cutoff (lower=%u%% upper=%u%%)\n",
-                    wl.lowerPct, wl.upperPct);
+      Serial.printf("[WATER] Pump cutoff (lower=%u%% raw=%u upper=%u%% raw=%u)\n",
+                    wl.lowerPct, gWaterReading.lowerRaw, wl.upperPct,
+                    gWaterReading.upperRaw);
     }
   }
 #endif

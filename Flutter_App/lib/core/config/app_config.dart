@@ -7,8 +7,8 @@ class AppConfig {
   // Branding & exhibition metadata
   static const String appName = 'Smart Waste-to-Wealth';
   static const String appTagline = 'IoT Waste Valorization Console';
-  static const String appVersionFallback = '1.2.6';
-  static const String appBuildFallback = '9';
+  static const String appVersionFallback = '1.3.0';
+  static const String appBuildFallback = '10';
   static const String developerName = 'Code with Akki';
   static const String collegeName =
       'LCIT College of Commerce & Science, Bilaspur (C.G.)';

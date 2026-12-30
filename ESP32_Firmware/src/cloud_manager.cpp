@@ -75,6 +75,16 @@ void writeTelemetryJson(const TelemetrySnapshot& s, uint32_t publishSeq,
   turb["simulated"] = s.turbidity.simulated;
   turb["source"] = s.turbidity.source;
 
+  JsonObject wl = obj["waterLevel"].to<JsonObject>();
+  wl["enabled"] = s.waterLevel.enabled;
+  wl["lowerPct"] = s.waterLevel.lowerPct;
+  wl["upperPct"] = s.waterLevel.upperPct;
+  wl["lowerRaw"] = s.waterLevel.lowerRaw;
+  wl["upperRaw"] = s.waterLevel.upperRaw;
+  wl["state"] = toString(s.waterLevel.state);
+  wl["lockLow"] = s.waterLevel.lockLow;
+  wl["lockOverflow"] = s.waterLevel.lockOverflow;
+
   JsonObject net = obj["net"].to<JsonObject>();
   net["rssi"] = s.net.rssi;
   net["mode"] = toString(s.net.mode);

@@ -365,14 +365,7 @@ struct DiagInputs {
 DiagReport evaluateDiagnostics(const DiagInputs& in);
 
 // ---- Dual-tank Stage 3 water level pure logic (dry-run + overflow guard) ----
-enum class WaterLevelState : uint8_t {
-  IDLE_WAIT = 0,
-  PUMPING = 1,
-  DRAIN_WAIT = 2,
-  LOCK_LOW_WATER = 3,
-  LOCK_OVERFLOW = 4,
-};
-
+// WaterLevelState is defined in types.h so TelemetrySnapshot can hold it.
 struct WaterLevelConfig {
   uint16_t lowerDryRaw = 100;
   uint16_t lowerWetRaw = 2600;

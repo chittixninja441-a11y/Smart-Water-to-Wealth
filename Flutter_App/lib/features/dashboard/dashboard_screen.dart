@@ -267,6 +267,70 @@ class DashboardScreen extends ConsumerWidget {
                     badge: simMode ? 'DEMO SIM' : 'SIMULATED',
                   ),
                 ),
+                SizedBox(
+                  width: cardWidth,
+                  child: _SensorKpiCard(
+                    label: 'Lower Tank',
+                    value: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.enabled ?? false))
+                        ? '${tel!.waterLevel.lowerPct}%'
+                        : '--',
+                    sublabel: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.enabled ?? false))
+                        ? 'D34 raw ${tel!.waterLevel.lowerRaw} • ${tel.waterLevel.lockLow ? "DRY-RUN CUTOFF" : "Dry-run OK"}'
+                        : (simMode
+                              ? 'Not simulated'
+                              : ((tel?.waterLevel.enabled ?? false)
+                                    ? 'Waiting for live data'
+                                    : 'Sensor disabled')),
+                    icon: Icons.waves_rounded,
+                    color: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.lockLow ?? false))
+                        ? AppColors.emergency
+                        : AppColors.info,
+                    badge: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.enabled ?? false) &&
+                            tel!.waterLevel.lockLow)
+                        ? 'LOW'
+                        : null,
+                  ),
+                ),
+                SizedBox(
+                  width: cardWidth,
+                  child: _SensorKpiCard(
+                    label: 'Upper Tank',
+                    value: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.enabled ?? false))
+                        ? '${tel!.waterLevel.upperPct}%'
+                        : '--',
+                    sublabel: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.enabled ?? false))
+                        ? 'VP(36) raw ${tel!.waterLevel.upperRaw} • ${tel.waterLevel.lockOverflow ? "OVERFLOW CUTOFF" : "Overflow OK"}'
+                        : (simMode
+                              ? 'Not simulated'
+                              : ((tel?.waterLevel.enabled ?? false)
+                                    ? 'Waiting for live data'
+                                    : 'Sensor disabled')),
+                    icon: Icons.water_rounded,
+                    color: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.lockOverflow ?? false))
+                        ? AppColors.warning
+                        : AppColors.cyan,
+                    badge: (!simMode &&
+                            snap.isLive &&
+                            (tel?.waterLevel.enabled ?? false) &&
+                            tel!.waterLevel.lockOverflow)
+                        ? 'FULL'
+                        : null,
+                  ),
+                ),
               ],
             );
           },
